@@ -1,5 +1,6 @@
 /*
  * Sunbird desktop port inspired by Equicord's UserVoiceShow.
+ * Built by [Hyper_DetecTive](https://discord.com/users/1133097094673088585).
  * Original: https://github.com/Equicord/Equicord/tree/main/src/plugins/userVoiceShow
  * Original project copyright (c) 2023-2024 Vendicated and contributors.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -7,7 +8,7 @@
 // @name UserVoiceShow
 // @description Show voice-channel indicators beside users, messages, and profiles.
 // @version 1.0.0
-// @author Custom Sunbird port
+// @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
 
