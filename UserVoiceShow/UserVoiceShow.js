@@ -362,8 +362,8 @@ function voiceInfoText(userId) {
     "Voice channel: " + channelName,
     "",
     "People in this voice channel (" + members.length + "):",
-    members.length ? members.map((name) => "• " + name).join("\\n") : "No tracked members found.",
-  ].join("\\n");
+    members.length ? members.map((name) => "• " + name).join("\n") : "No tracked members found.",
+  ].join("\n");
 }
 
 function openVoiceInfo(ctx) {
