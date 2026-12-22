@@ -1,8 +1,9 @@
 /*
  * UserVoiceShow — Sunbird / Discord Phoenix plugin.
- * Derived from the GPL-3.0-or-later voice-indicator implementation.
- * Original copyright: Sunbird contributors; original Equicord UserVoiceShow authors.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * Built by Hyper_DetecTive.
+ * Derived from Sunbird's voice-indicator plugin:
+ * https://github.com/sunbird-tools/sunbird/tree/main/plugins/voice-indicator
+ * Licensed under EUPL-1.2; see LICENSE-EUPL-1.2.txt.
  */
 // @name UserVoiceShow
 // @description Shows voice-channel status beside members, message authors, and profiles.
