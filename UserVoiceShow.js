@@ -87,7 +87,7 @@
     voiceStates.clear(); channels.clear();
   }
   const phoenix = globalThis.phoenix;
-  if (!phoenix) { console.warn("[" + name + "] Phoenix API unavailable."); return; }
+  if (!phoenix) return;
   safe(() => phoenix.settings.define(name, [
     { type: "switch", key: "showInMemberList", name: "Show in member list", value: true },
     { type: "switch", key: "showInMessages", name: "Show beside message authors", value: true },
@@ -99,11 +99,11 @@
   listen(phoenix.gateway, "guildCreate", (guild) => {
     for (const channel of guild?.channels ?? []) if (channel?.id && channel?.name) channels.set(String(channel.id), channel.name);
   });
-  if (!hasVoiceEvent) console.warn("[" + name + "] voiceStateUpdate gateway hook is unavailable in this Sunbird build.");
+  if (!hasVoiceEvent) safe(() => phoenix.log?.warn?.("[" + name + "] voiceStateUpdate gateway hook is unavailable in this Sunbird build."));
   if (typeof phoenix.onAccountSwitch === "function") {
     const dispose = phoenix.onAccountSwitch(() => { voiceStates.clear(); channels.clear(); });
     if (typeof dispose === "function") disposers.push(dispose);
   }
   if (typeof phoenix.onUnload === "function") phoenix.onUnload(stop);
-  safe(() => phoenix.log.info(name + " loaded. Voice indicators appear as gateway voice-state events arrive."));
+  safe(() => phoenix.log?.info?.(name + " loaded. Voice indicators appear as gateway voice-state events arrive."));
 })();
