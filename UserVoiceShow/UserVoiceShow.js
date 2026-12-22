@@ -1,6 +1,6 @@
 // @name UserVoiceShow
-// @description Shows live voice indicators, voice details, and opens the tracked voice channel.
-// @version 1.15.0
+// @description Shows live voice indicators and a user context-menu voice information sheet.
+// @version 1.16.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -588,10 +588,9 @@ if (typeof phoenix.ui.addMenuAction === "function" && typeof phoenix.ui.showShee
       target: "user",
       label: "Show voice information",
       priority: 0,
-      visible: (ctx) => {
-        const userId = asId(ctx && (ctx.userId ?? ctx.id));
-        return !!(userId && voiceStates.has(userId));
-      },
+      // Do not hide the menu item based on the local voice-state cache.
+      // A missing/stale gateway snapshot must not make the context action vanish.
+      visible: () => true,
       onPress: openVoiceInfo,
     }));
 } else {
@@ -647,4 +646,4 @@ phoenix.onUnload(() => {
   log("info", "Plugin unloaded.");
 });
 
-log("info", "UserVoiceShow 1.14.0 loaded (Desktop).");
+log("info", "UserVoiceShow 1.16.0 loaded (Desktop).");
