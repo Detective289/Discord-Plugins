@@ -1,7 +1,7 @@
 [
   {
     "name": "UserVoiceShow",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "description": "Live voice, mute, and deafen indicators for Sunbird Desktop member lists, message headers, and profiles.",
     "platform": "desktop",
     "format": "js",
