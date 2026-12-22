@@ -4,7 +4,7 @@ JavaScript plugin for Sunbird / Discord Phoenix Desktop.
 
 ## Current version
 
-**1.13.0** fixes voice-state handling and replaces the old profile-section renderer with a dedicated, refreshable **Voice status** profile tab.
+**1.14.0** adds a user context-menu action that opens a native voice-information sheet with the server, channel, and tracked members in that channel.
 
 ## Desktop compatibility and permissions
 
@@ -23,15 +23,16 @@ If voiceStateUpdate is unavailable, the plugin cannot see other members' voice s
 
 - **Member list:** a speaker icon beside a member who is currently in a server voice channel.
 - **Message headers:** a voice indicator beside the message author where the Desktop build supports it.
-- **Profile Voice status tab:** shows the voice-channel name, server name, other tracked members in the same channel, and mute/deafen state.
+- **User context menu:** right-click a member who is in a tracked server voice channel and choose **Show voice information** to open a native sheet with the server name, voice-channel name, and everyone currently tracked in that channel, including mute/deafen state.
+- **Profile Voice status tab:** also shows the voice-channel name, server name, other tracked members in the same channel, and mute/deafen state.
 - **Live refresh:** voice-state changes, member moves, disconnects, guild removal, and settings changes refresh the affected user's decoration and profile tab.
 - **Initial state recovery:** reads the login supplemental snapshot as well as live voice-state updates and passive voice-state deltas.
 
 Only server voice channels are displayed. Group calls and other non-server calls are excluded.
 
-## Hover limitation
+## Indicator interaction limitation
 
-Phoenix's documented member-decoration API can draw an icon after a member's name, but it does **not** provide a hover callback or a custom tooltip anchored to that icon. A plugin cannot reliably implement the requested icon-hover popup through the supported API. The supported detailed view is the user's **Voice status** profile tab. No quick-join action is included.
+Phoenix's documented member-decoration API can draw an icon after a member's name, but it does **not** provide a click callback or a custom popup anchored to that icon. The supported alternative is to right-click the member and choose **Show voice information**. No quick-join action is included.
 
 ## Install
 
@@ -47,7 +48,7 @@ If the plugin was previously installed directly from a raw file URL, reinstall i
 
 ## Troubleshooting
 
-1. Update to version **1.13.0** and reload the plugin (restart Sunbird Desktop if required).
+1. Update to version **1.14.0** and reload the plugin (restart Sunbird Desktop if required).
 2. Confirm the plugin has the **Gateway** permission.
 3. Check that the log says Voice-state tracking connected.
 4. Have another member join or move between server voice channels after the plugin has loaded.
