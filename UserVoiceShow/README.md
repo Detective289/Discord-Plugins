@@ -49,3 +49,16 @@ Version 1.10.0 keeps the console focused on important lifecycle information:
 - **Profiles:** the profile's main tab gets a **Voice status** section with readable text (for example, "In voice · Muted · Deafened").
 
 The plugin refreshes the affected user's decorations when their voice state changes. The profile section is a live status row, not a separate profile tab. These surfaces require a Phoenix Desktop build that implements the corresponding public decoration APIs.
+
+
+## Automatic updates from GitHub
+
+UserVoiceShow is published as a Sunbird JavaScript plugin repository entry. Add this repository once in Sunbird's plugin repositories:
+
+`https://raw.githubusercontent.com/Detective289/Discord-Plugins/main/UserVoiceShow/external.json`
+
+Then install **UserVoiceShow** from that repository entry (rather than installing the standalone raw `.js` URL). Sunbird records the repository source for that installation and checks it for newer plugin contents during its normal plugin update checks. Future pushes that change `UserVoiceShow.js` on `main` are served from the same URL, so users do not need a new install link or a separate updater script.
+
+**Important:** Existing copies installed directly from a file or raw `.js` URL are not automatically linked to this repository. To receive repository updates, add the repository and replace/reinstall the existing copy from its **UserVoiceShow** entry once. Users who already installed from this repository do not need to repeat this step.
+
+This uses Sunbird's built-in repository/update mechanism; it does not require GitHub Actions or a background updater inside the plugin.
