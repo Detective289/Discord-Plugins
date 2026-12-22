@@ -6,9 +6,9 @@ JavaScript plugin for Sunbird / Discord Phoenix.
 
 The plugin targets Sunbird Desktop (`// @platform desktop`). It subscribes to the Phoenix JavaScript gateway signals using their camelCase names, including `voiceStateUpdate`, `voiceStateUpdateBatch`, `passiveUpdateV2`, and `readySupplemental`.
 
-**The `gateway` permission is declared in the JavaScript metadata at the very top of the file.** Sunbird only parses `// @` metadata before any block comment or executable code; placing a `/* ... */` copyright header first makes the permission declaration invisible. Version 1.11.0 fixes the metadata order. After updating/reinstalling the file, open its permissions page and grant `Gateway events` if Sunbird asks for approval. Phoenix only places incoming gateway handles on `phoenix.gateway` when that permission is granted. `gateway.onSend` may still be present without incoming gateway access; it observes outgoing frames only and cannot track other members.
+**The `gateway` permission is declared in the JavaScript metadata at the very top of the file.** Sunbird only parses `// @` metadata before any block comment or executable code; placing a `/* ... */` copyright header first makes the permission declaration invisible. Version 1.12.0 fixes the metadata order. After updating/reinstalling the file, open its permissions page and grant `Gateway events` if Sunbird asks for approval. Phoenix only places incoming gateway handles on `phoenix.gateway` when that permission is granted. `gateway.onSend` may still be present without incoming gateway access; it observes outgoing frames only and cannot track other members.
 
-Version 1.11.0 adds one-time diagnostics for incoming gateway events, tracked voice states, and successful UI render callbacks. These logs distinguish event delivery from UI rendering without printing every voice update. The actual indicators appear only when the running Desktop build exposes the relevant signals and the permission is granted.
+Version 1.12.0 adds shared voice details to the profile section. When a tracked user is in a server voice channel, their profile shows the voice-channel name, server name, and other tracked members in that same channel. Group calls and non-server voice states are excluded. Names are taken from gateway voice-state and guild/channel metadata when the Desktop build supplies them.
 
 If logs say no incoming gateway signals are available, check the plugin's permission/grant settings first. After granting `gateway`, reload the plugin and look for `Gateway event received`, `Voice state data received`, and `Member-list render confirmed` log entries.
 ## Install
@@ -23,7 +23,7 @@ After enabling or reloading it, inspect the plugin logs for messages beginning w
 
 If the plugin reports no incoming gateway signals after reload:
 
-1. Update or reinstall the version 1.11.0 `UserVoiceShow.js` file.
+1. Update or reinstall the version 1.12.0 `UserVoiceShow.js` file.
 2. Open Sunbird's plugin details/permissions for `UserVoiceShow`.
 3. Grant `Gateway events` if it is listed as awaiting approval.
 4. Reload the plugin (or restart Sunbird Desktop if the permission change requests it).
@@ -37,7 +37,7 @@ EUPL-1.2. See [LICENSE-EUPL-1.2.txt](../LICENSE-EUPL-1.2.txt).
 
 ## Console messages
 
-Version 1.11.0 keeps the console focused on important lifecycle information:
+Version 1.12.0 keeps the console focused on important lifecycle information:
 - **Info:** plugin loaded, gateway connection count, each UI surface enabled, and plugin unloaded.
 - **Warnings/errors:** missing permissions or unsupported UI surfaces, registration/subscription failures, and runtime processing/rendering errors.
 - It does not print every voice event or routine state update.
@@ -62,3 +62,10 @@ Then install **UserVoiceShow** from that repository entry (rather than installin
 **Important:** Existing copies installed directly from a file or raw `.js` URL are not automatically linked to this repository. To receive repository updates, add the repository and replace/reinstall the existing copy from its **UserVoiceShow** entry once. Users who already installed from this repository do not need to repeat this step.
 
 This uses Sunbird's built-in repository/update mechanism; it does not require GitHub Actions or a background updater inside the plugin.
+
+
+## Profile details and API limitations
+
+The member-list icon remains a status indicator. Phoenix's documented member-decoration API does not expose a hover callback or a custom tooltip anchored to that icon, so this plugin does not pretend to provide an icon-hover popup. The detailed information is shown in the user's **Voice status** profile section instead.
+
+The profile section lists only members tracked in the same guild and voice channel. Display names and channel/server names depend on the gateway payloads and cached metadata exposed by the running Sunbird Desktop build; if that build omits a name, the section uses a safe fallback. No quick-join action is included.
