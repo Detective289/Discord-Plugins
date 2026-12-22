@@ -1,322 +1,275 @@
 /*
  * UserVoiceShow — Sunbird / Discord Phoenix plugin.
  * Built by Hyper_DetecTive.
- * Derived from Sunbird's voice-indicator plugin:
- * https://github.com/sunbird-tools/sunbird/tree/main/plugins/voice-indicator
+ * Derived from Sunbird's voice-indicator implementation.
  * Licensed under EUPL-1.2; see LICENSE-EUPL-1.2.txt.
  */
-// @name UserVoiceShow
-// @description Shows voice-channel status beside members, message authors, and profiles.
-// @version 1.2.0
+// @description Shows voice, mute and deafen indicators beside users.
+// @version 1.3.0
 // @author Hyper_DetecTive
-// @platform desktop
+// @platform windows
 // @permissions gateway
 
-(() => {
-  "use strict";
+"use strict";
 
-  const PLUGIN = "UserVoiceShow";
-  const phoenixApi = globalThis.phoenix;
-  if (!phoenixApi || !phoenixApi.gateway || !phoenixApi.ui) return;
+const settings = phoenix.settings.define({
+  memberList: {
+    type: "switch",
+    title: "Show in member list",
+    description: "Show voice status beside names in server and DM member lists.",
+    default: true,
+  },
+  messageHeaders: {
+    type: "switch",
+    title: "Show in message headers",
+    description: "Show voice status beside message authors.",
+    default: true,
+  },
+  profiles: {
+    type: "switch",
+    title: "Show in profiles",
+    description: "Show voice status in user profile popouts.",
+    default: true,
+  },
+  muteState: {
+    type: "switch",
+    title: "Show mute and deafen state",
+    default: true,
+  },
+});
 
-  const voice = new Map();
-  const channelNames = new Map();
-  let memberDecoration;
-  let headerDecoration;
-  let profileSection;
-  let active = true;
+const voiceStates = new Map();
+let memberDecoration;
+let messageDecoration;
+let profileSection;
+let active = true;
+let voiceEventName;
 
-  const options = phoenixApi.settings.define({
-    showInMemberList: {
-      type: "switch",
-      default: true,
-      onChange: () => refreshAll()
-    },
-    showInMessages: {
-      type: "switch",
-      default: true,
-      onChange: () => refreshAll()
-    },
-    showInProfiles: {
-      type: "switch",
-      default: true,
-      onChange: () => refreshAll()
-    },
-    showMuteState: {
-      type: "switch",
-      default: true,
-      onChange: () => refreshAll()
-    },
-    showChannelName: {
-      type: "switch",
-      default: true,
-      onChange: () => refreshAll()
-    }
+function log(level, ...args) {
+  try { phoenix.log[level]("[UserVoiceShow]", ...args); } catch (_) {}
+}
+
+function asId(value) {
+  return value == null || value === "" ? null : String(value);
+}
+
+function invalidate(userId) {
+  const id = asId(userId);
+  if (!id) return;
+  try { memberDecoration?.update?.(id); } catch (_) {}
+  try { messageDecoration?.update?.(id); } catch (_) {}
+  try { profileSection?.update?.(id); } catch (_) {}
+}
+
+function updateState(userId, next) {
+  const id = asId(userId);
+  if (!id) return;
+  const old = voiceStates.get(id);
+  if (!next || !next.channelId) {
+    if (voiceStates.delete(id)) invalidate(id);
+    return;
+  }
+  if (
+    !old ||
+    old.channelId !== next.channelId ||
+    old.guildId !== next.guildId ||
+    old.muted !== next.muted ||
+    old.deafened !== next.deafened
+  ) {
+    voiceStates.set(id, next);
+    invalidate(id);
+  }
+}
+
+function parseVoiceState(state, inheritedGuildId) {
+  if (!state || typeof state !== "object") return;
+  const userId = asId(state.user_id ?? state.userId);
+  if (!userId) return;
+
+  const channelId = asId(state.channel_id ?? state.channelId);
+  if (!channelId) {
+    updateState(userId, null);
+    return;
+  }
+
+  updateState(userId, {
+    channelId,
+    guildId: asId(state.guild_id ?? state.guildId ?? inheritedGuildId),
+    muted: !!(state.self_mute ?? state.selfMute) || !!state.mute,
+    deafened: !!(state.self_deaf ?? state.selfDeaf) || !!state.deaf,
   });
+}
 
-  function log(level, message) {
-    try {
-      const logger = phoenixApi.log;
-      if (logger && typeof logger[level] === "function") {
-        logger[level]("[" + PLUGIN + "] " + message);
-      }
-    } catch (_) {}
+function walkPayload(value, inheritedGuildId) {
+  if (!active || value == null) return;
+
+  if (Array.isArray(value)) {
+    for (const entry of value) walkPayload(entry, inheritedGuildId);
+    return;
+  }
+  if (typeof value !== "object") return;
+
+  const guildId = asId(value.guild_id ?? value.guildId ?? value.id) ?? inheritedGuildId;
+
+  if (value.user_id != null || value.userId != null) {
+    parseVoiceState(value, guildId);
   }
 
-  function toId(value) {
-    if (value === undefined || value === null || value === "") return null;
-    return String(value);
+  for (const key of ["voice_states", "voiceStates", "updated_voice_states"]) {
+    if (value[key] != null) walkPayload(value[key], guildId);
   }
 
-  function invalidate(userId) {
-    const id = toId(userId);
-    if (!id) return;
-    try { if (memberDecoration && memberDecoration.update) memberDecoration.update(id); } catch (_) {}
-    try { if (headerDecoration && headerDecoration.update) headerDecoration.update(id); } catch (_) {}
-    try { if (profileSection && profileSection.update) profileSection.update(id); } catch (_) {}
-  }
-
-  function refreshAll() {
-    if (!active) return;
-    for (const userId of voice.keys()) invalidate(userId);
-  }
-
-  function sameState(a, b) {
-    return !!a && !!b &&
-      a.channelId === b.channelId &&
-      a.guildId === b.guildId &&
-      a.muted === b.muted &&
-      a.deafened === b.deafened;
-  }
-
-  function track(userId, next) {
-    const id = toId(userId);
-    if (!id) return;
-    const previous = voice.get(id);
-    if (!next || !next.channelId) {
-      if (voice.delete(id)) invalidate(id);
-      return;
-    }
-    if (!sameState(previous, next)) {
-      voice.set(id, next);
-      invalidate(id);
-    }
-  }
-
-  function stateFrom(payload, inheritedGuild) {
-    const channelId = toId(payload.channel_id ?? payload.channelId);
-    if (!channelId) return null;
-    const flag = (key, alternate) => !!(payload[key] ?? (alternate ? payload[alternate] : false));
-    return {
-      channelId,
-      guildId: toId(payload.guild_id ?? payload.guildId ?? inheritedGuild),
-      muted: flag("self_mute", "selfMute") || flag("mute"),
-      deafened: flag("self_deaf", "selfDeaf") || flag("deaf")
-    };
-  }
-
-  function readVoiceData(value, inheritedGuild) {
-    if (!value || !active) return;
-    if (Array.isArray(value)) {
-      for (const item of value) readVoiceData(item, inheritedGuild);
-      return;
-    }
-    if (typeof value !== "object") return;
-
-    const guildId = toId(value.guild_id ?? value.guildId ?? value.id) || inheritedGuild;
-    const userId = toId(value.user_id ?? value.userId);
-    if (userId) track(userId, stateFrom(value, guildId));
-
-    if (value.voice_states) readVoiceData(value.voice_states, guildId);
-    if (value.voiceStates) readVoiceData(value.voiceStates, guildId);
-    if (value.guilds) readVoiceData(value.guilds, null);
-    if (value.updated_voice_states) readVoiceData(value.updated_voice_states, guildId);
-    if (value.voice_states_update) readVoiceData(value.voice_states_update, guildId);
-
-    if (Array.isArray(value.removed_voice_states)) {
-      for (const removed of value.removed_voice_states) {
-        const removedId = toId(
-          typeof removed === "object" && removed !== null
-            ? (removed.user_id ?? removed.userId ?? removed.id)
-            : removed
-        );
-        if (removedId) {
-          const current = voice.get(removedId);
-          if (!guildId || (current && current.guildId === guildId)) track(removedId, null);
-        }
-      }
-    }
-  }
-
-  function clearGuild(guildId) {
-    const id = toId(guildId);
-    if (!id) return;
-    for (const [userId, state] of voice) {
-      if (state.guildId === id) track(userId, null);
-    }
-    for (const channelId of channelNames.keys()) {
-      // Channel names are also refreshed by later GUILD_CREATE events.
-      if (channelId === id) channelNames.delete(channelId);
-    }
-  }
-
-  function readGuildChannels(guild) {
-    if (!guild || typeof guild !== "object") return;
-    const channels = guild.channels;
-    if (!Array.isArray(channels)) return;
-    for (const channel of channels) {
-      if (channel && channel.id !== undefined && channel.name) {
-        channelNames.set(String(channel.id), String(channel.name));
-      }
-    }
-  }
-
-  function displayFor(userId) {
-    const state = voice.get(toId(userId));
-    if (!state) return null;
-
-    let icon = "🔊";
-    let status = "In voice";
-    if (options.showMuteState) {
-      if (state.deafened) {
-        icon = "🔕";
-        status = "Deafened";
-      } else if (state.muted) {
-        icon = "🔇";
-        status = "Muted";
-      }
-    }
-
-    const channelName = channelNames.get(state.channelId);
-    const channelText = options.showChannelName
-      ? " · " + (channelName ? "#" + channelName : "voice channel")
-      : "";
-    return { text: icon + " " + status + channelText, color: state.muted || state.deafened ? 0xFFF23F43 : 0xFF23A55A };
-  }
-
-  function renderMember(ctx) {
-    if (!options.showInMemberList) return null;
-    return displayFor(ctx && ctx.userId);
-  }
-
-  function renderHeader(ctx) {
-    if (!options.showInMessages) return null;
-    return displayFor(ctx && ctx.userId);
-  }
-
-  function renderProfile(ctx) {
-    if (!options.showInProfiles) return null;
-    const result = displayFor(ctx && ctx.userId);
-    return result ? { text: result.text, color: result.color } : null;
-  }
-
-  function onGatewayEvent(eventName, callback, required) {
-    try {
-      const signal = phoenixApi.gateway[eventName];
-      if (!signal) {
-        if (required) log("warn", "Gateway event " + eventName + " is not available in this Phoenix build.");
-        return false;
-      }
-      phoenixApi.on(signal, callback);
-      return true;
-    } catch (error) {
-      log("warn", "Could not register " + eventName + ": " + String(error));
-      return false;
-    }
-  }
-
-  function handleVoiceState(payload) {
-    readVoiceData(payload, null);
-  }
-
-  function handleSupplemental(payload) {
-    // Supplemental READY data is the initial snapshot after login/reconnect.
-    for (const [userId, state] of voice) {
-      if (state.guildId) track(userId, null);
-    }
-    readVoiceData(payload, null);
-  }
-
-  function handlePassiveUpdate(payload) {
-    if (!payload || typeof payload !== "object") return;
-    const guildId = toId(payload.guild_id ?? payload.guildId);
-    if (!guildId) return;
-    if (Array.isArray(payload.updated_voice_states)) {
-      readVoiceData(payload.updated_voice_states, guildId);
-    }
-    if (Array.isArray(payload.removed_voice_states)) {
-      for (const removed of payload.removed_voice_states) {
-        const id = toId(typeof removed === "object" && removed !== null
+  if (Array.isArray(value.removed_voice_states)) {
+    for (const removed of value.removed_voice_states) {
+      const id = asId(
+        typeof removed === "object" && removed !== null
           ? (removed.user_id ?? removed.userId ?? removed.id)
-          : removed);
-        const current = id ? voice.get(id) : null;
-        if (id && current && current.guildId === guildId) track(id, null);
+          : removed
+      );
+      if (id) {
+        const current = voiceStates.get(id);
+        if (!guildId || (current && current.guildId === guildId)) updateState(id, null);
       }
     }
   }
 
-  function handleGuildCreate(guild) {
-    readGuildChannels(guild);
-    readVoiceData(guild, toId(guild && guild.id));
+  if (Array.isArray(value.guilds)) walkPayload(value.guilds, null);
+}
+
+function clearGuild(guildId) {
+  const id = asId(guildId);
+  if (!id) return;
+  for (const [userId, state] of voiceStates) {
+    if (state.guildId === id) updateState(userId, null);
+  }
+}
+
+function indicator(userId) {
+  const state = voiceStates.get(asId(userId));
+  if (!state) return null;
+
+  let symbol = "🔊";
+  let label = "In voice";
+  let color = 0xFF23A55A;
+
+  if (settings.muteState && state.deafened) {
+    symbol = "🔕";
+    label = "Deafened";
+    color = 0xFFF23F43;
+  } else if (settings.muteState && state.muted) {
+    symbol = "🔇";
+    label = "Muted";
+    color = 0xFFF23F43;
   }
 
-  function handleGuildDelete(guild) {
-    if (guild && guild.unavailable === true) return;
-    clearGuild(guild && guild.id);
-  }
+  return { text: symbol + " " + label, color };
+}
 
-  function handleCallDelete(payload) {
-    if (!payload) return;
-    const channelId = toId(payload.channel_id ?? payload.channelId);
-    if (!channelId) return;
-    for (const [userId, state] of voice) {
-      if (state.channelId === channelId) track(userId, null);
-    }
-  }
+function renderMember(ctx) {
+  return settings.memberList ? indicator(ctx?.userId) : null;
+}
 
+function renderMessage(ctx) {
+  return settings.messageHeaders ? indicator(ctx?.userId) : null;
+}
+
+function renderProfile(ctx) {
+  return settings.profiles ? indicator(ctx?.userId) : null;
+}
+
+function normalizeEventName(name) {
+  return String(name).replace(/[^a-z]/gi, "").toLowerCase();
+}
+
+function findGatewayEvent(wanted) {
+  const target = normalizeEventName(wanted);
+  for (const key of Object.keys(phoenix.gateway)) {
+    if (normalizeEventName(key) === target) return { key, signal: phoenix.gateway[key] };
+  }
+  return null;
+}
+
+function listen(eventName, callback, required = false) {
+  const found = findGatewayEvent(eventName);
+  if (!found || !found.signal) {
+    if (required) log("error", "Gateway event not found:", eventName, "Available events:", Object.keys(phoenix.gateway));
+    return false;
+  }
   try {
-    if (typeof phoenixApi.ui.addMemberDecoration === "function") {
-      memberDecoration = phoenixApi.ui.addMemberDecoration({
-        priority: 0,
-        render: renderMember
-      });
-    }
-    if (typeof phoenixApi.ui.addMessageHeaderDecoration === "function") {
-      headerDecoration = phoenixApi.ui.addMessageHeaderDecoration({
-        priority: 0,
-        render: renderHeader
-      });
-    }
-    if (typeof phoenixApi.ui.addProfileSection === "function") {
-      profileSection = phoenixApi.ui.addProfileSection({
-        title: "Voice status",
-        priority: 0,
-        render: renderProfile
-      });
-    }
+    phoenix.on(found.signal, callback);
+    log("info", "Listening to gateway event:", found.key);
+    return true;
   } catch (error) {
-    log("error", "UI registration failed: " + String(error));
+    log("error", "Could not listen to", found.key, String(error));
+    return false;
+  }
+}
+
+try {
+  if (typeof phoenix.ui.addMemberDecoration === "function") {
+    memberDecoration = phoenix.ui.addMemberDecoration({
+      priority: 0,
+      render: renderMember,
+    });
+    log("info", "Member-list indicator registered.");
+  } else {
+    log("warn", "This Phoenix build does not support member decorations.");
   }
 
-  const requiredVoiceHook = onGatewayEvent("voiceStateUpdate", handleVoiceState, true);
-  onGatewayEvent("readySupplemental", handleSupplemental, false);
-  onGatewayEvent("guildCreate", handleGuildCreate, false);
-  onGatewayEvent("guildDelete", handleGuildDelete, false);
-  onGatewayEvent("voiceStateUpdateBatch", handleVoiceState, false);
-  onGatewayEvent("passiveUpdateV2", handlePassiveUpdate, false);
-  onGatewayEvent("callCreate", handleVoiceState, false);
-  onGatewayEvent("callDelete", handleCallDelete, false);
+  if (typeof phoenix.ui.addMessageHeaderDecoration === "function") {
+    messageDecoration = phoenix.ui.addMessageHeaderDecoration({
+      priority: 0,
+      render: renderMessage,
+    });
+    log("info", "Message-header indicator registered.");
+  } else {
+    log("warn", "This Phoenix build does not support message-header decorations.");
+  }
 
-  phoenixApi.onUnload(() => {
-    active = false;
-    voice.clear();
-    channelNames.clear();
-    try { if (memberDecoration) memberDecoration(); } catch (_) {}
-    try { if (headerDecoration) headerDecoration(); } catch (_) {}
-    try { if (profileSection) profileSection(); } catch (_) {}
-  });
+  if (typeof phoenix.ui.addProfileSection === "function") {
+    profileSection = phoenix.ui.addProfileSection({
+      title: "Voice status",
+      priority: 0,
+      render: renderProfile,
+    });
+    log("info", "Profile indicator registered.");
+  } else {
+    log("warn", "This Phoenix build does not support profile sections.");
+  }
+} catch (error) {
+  log("error", "UI registration failed:", String(error));
+}
 
-  log("info", requiredVoiceHook
-    ? "Loaded. Waiting for Discord voice-state events."
-    : "Loaded, but this Phoenix build did not expose voiceStateUpdate; indicators cannot update.");
-})();
+const voiceHookReady = listen("VOICE_STATE_UPDATE", payload => walkPayload(payload, null), true);
+listen("VOICE_STATE_UPDATE_BATCH", payload => walkPayload(payload, null));
+listen("READY_SUPPLEMENTAL", payload => {
+  for (const [userId, state] of voiceStates) {
+    if (state.guildId) updateState(userId, null);
+  }
+  walkPayload(payload, null);
+});
+listen("GUILD_CREATE", payload => walkPayload(payload, payload?.id ?? null));
+listen("GUILD_DELETE", payload => {
+  if (payload?.unavailable !== true) clearGuild(payload?.id);
+});
+listen("PASSIVE_UPDATE_V2", payload => walkPayload(payload, payload?.guild_id ?? null));
+listen("CALL_CREATE", payload => walkPayload(payload, null));
+listen("CALL_DELETE", payload => {
+  const channelId = asId(payload?.channel_id ?? payload?.channelId);
+  if (!channelId) return;
+  for (const [userId, state] of voiceStates) {
+    if (state.channelId === channelId) updateState(userId, null);
+  }
+});
+
+phoenix.onUnload(() => {
+  active = false;
+  voiceStates.clear();
+  try { memberDecoration?.(); } catch (_) {}
+  try { messageDecoration?.(); } catch (_) {}
+  try { profileSection?.(); } catch (_) {}
+});
+
+log("info", voiceHookReady
+  ? "Started. Join or leave a voice channel to test indicators."
+  : "Started without the voice-state gateway event; indicators cannot update on this Phoenix build.");
