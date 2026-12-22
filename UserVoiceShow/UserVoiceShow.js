@@ -1,14 +1,13 @@
 // @name UserVoiceShow
-// @description Shows live voice, mute, and deafen indicators on supported Phoenix Desktop builds.
-// @version 1.9.0
+// @description Shows live voice, mute, and deafen indicators in Desktop member lists, message headers, and profiles.
+// @version 1.10.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
 
 /*
- * UserVoiceShow — Sunbird / Discord Phoenix plugin.
+ * UserVoiceShow — Sunbird / Discord Phoenix Desktop plugin.
  * Built by Hyper_DetecTive.
- * Uses the public Phoenix plugin API documented in crates/runtime/phoenix.d.ts.
  * SPDX-License-Identifier: EUPL-1.2
  */
 "use strict";
@@ -31,7 +30,7 @@ const settings = phoenix.settings.define({
   profiles: {
     type: "switch",
     title: "Show in profiles",
-    description: "Show voice status in user profile sections.",
+    description: "Show voice status in the profile's main tab.",
     default: true,
     onChange: () => refreshAll(),
   },
@@ -48,9 +47,19 @@ let removeMember;
 let removeHeader;
 let removeProfile;
 let active = true;
+const loggedErrors = new Set();
 
 function log(level, ...args) {
-  try { phoenix.log[level]("[UserVoiceShow]", ...args); } catch (_) {}
+  try {
+    const fn = phoenix.log && phoenix.log[level];
+    if (typeof fn === "function") fn.call(phoenix.log, "[UserVoiceShow]", ...args);
+  } catch (_) {}
+}
+
+function logErrorOnce(key, ...args) {
+  if (loggedErrors.has(key)) return;
+  loggedErrors.add(key);
+  log("error", ...args);
 }
 
 function id(value) {
@@ -60,9 +69,15 @@ function id(value) {
 function redraw(userId) {
   const user = id(userId);
   if (!user) return;
-  try { removeMember?.update?.(user); } catch (_) {}
-  try { removeHeader?.update?.(user); } catch (_) {}
-  try { removeProfile?.update?.(user); } catch (_) {}
+  try { removeMember?.update?.(user); } catch (error) {
+    logErrorOnce("member-update", "Member-list refresh failed:", String(error));
+  }
+  try { removeHeader?.update?.(user); } catch (error) {
+    logErrorOnce("header-update", "Message-header refresh failed:", String(error));
+  }
+  try { removeProfile?.update?.(user); } catch (error) {
+    logErrorOnce("profile-update", "Profile refresh failed:", String(error));
+  }
 }
 
 function refreshAll() {
@@ -91,10 +106,14 @@ function setState(userId, next) {
   }
 }
 
-function parseVoiceState(payload, inheritedGuildId = null) {
+function parseVoiceState(payload, inheritedGuildId = null, fallbackUserId = null) {
   if (!payload || typeof payload !== "object") return;
 
-  const userId = id(payload.user_id ?? payload.userId);
+  const userId = id(
+    payload.user_id ?? payload.userId ??
+    (payload.user && (payload.user.id ?? payload.user.user_id)) ??
+    fallbackUserId
+  );
   if (!userId) return;
 
   const channelId = id(payload.channel_id ?? payload.channelId);
@@ -111,83 +130,124 @@ function parseVoiceState(payload, inheritedGuildId = null) {
   });
 }
 
+function parseVoiceCollection(collection, guildId) {
+  if (collection == null) return;
+  if (Array.isArray(collection)) {
+    for (const state of collection) parseVoicePayload(state, guildId);
+    return;
+  }
+  if (typeof collection !== "object") return;
+
+  if (
+    collection.user_id != null || collection.userId != null ||
+    collection.user != null || collection.channel_id != null ||
+    collection.channelId != null
+  ) {
+    parseVoiceState(collection, guildId);
+    return;
+  }
+
+  // Some gateway snapshots represent voice states as an object keyed by user ID.
+  for (const [userId, state] of Object.entries(collection)) {
+    if (state && typeof state === "object") parseVoiceState(state, guildId, userId);
+  }
+}
+
+function removeVoiceStates(collection) {
+  if (!Array.isArray(collection)) return;
+  for (const entry of collection) {
+    const userId = id(
+      entry && typeof entry === "object"
+        ? (entry.user_id ?? entry.userId ?? entry.id ?? (entry.user && entry.user.id))
+        : entry
+    );
+    if (userId) setState(userId, null);
+  }
+}
+
 function parseVoicePayload(payload, inheritedGuildId = null) {
   if (!active || payload == null) return;
-
   if (Array.isArray(payload)) {
     for (const item of payload) parseVoicePayload(item, inheritedGuildId);
     return;
   }
   if (typeof payload !== "object") return;
 
-  // READY_SUPPLEMENTAL contains guild objects with an id and voice_states.
   const guildId = id(payload.guild_id ?? payload.guildId) ??
     (payload.voice_states != null ? id(payload.id) : null) ??
     inheritedGuildId;
 
-  if (payload.user_id != null || payload.userId != null) {
+  if (
+    payload.user_id != null || payload.userId != null ||
+    (payload.user != null && (payload.channel_id != null || payload.channelId != null))
+  ) {
     parseVoiceState(payload, guildId);
   }
 
-  for (const key of ["voice_states", "voiceStates", "updated_voice_states", "voice_state_updates"]) {
-    if (payload[key] != null) parseVoicePayload(payload[key], guildId);
+  for (const key of [
+    "voice_states",
+    "voiceStates",
+    "updated_voice_states",
+    "updatedVoiceStates",
+    "voice_state_updates",
+    "voiceStateUpdates",
+  ]) {
+    if (payload[key] != null) parseVoiceCollection(payload[key], guildId);
   }
-  if (payload.guilds != null) parseVoicePayload(payload.guilds, null);
 
-  if (Array.isArray(payload.removed_voice_states)) {
-    for (const removed of payload.removed_voice_states) {
-      const userId = id(typeof removed === "object" && removed !== null
-        ? (removed.user_id ?? removed.userId ?? removed.id) : removed);
-      if (userId) setState(userId, null);
-    }
-  }
+  if (payload.guilds != null) parseVoicePayload(payload.guilds, null);
+  removeVoiceStates(payload.removed_voice_states ?? payload.removedVoiceStates);
 }
 
-const VOICE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
-const MUTED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
-const DEAFENED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a9 9 0 0 0-9 9v7a3 3 0 0 0 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3a3 3 0 0 0 3-3v-7a9 9 0 0 0-9-9zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
+const VOICE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const MUTED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
+const DEAFENED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 2a9 9 0 0 0-9 9v7a3 3 0 0 0 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3a3 3 0 0 0 3-3v-7a9 9 0 0 0-9-9zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
 
 function rendered(userId) {
   const state = states.get(id(userId));
   if (!state) return null;
 
-  let text = "In voice";
-  let color = 0xFF23A55A;
-  let svg = VOICE_ICON;
+  const muted = !!settings.muteState && state.muted;
+  const deafened = !!settings.muteState && state.deafened;
+  const icons = [];
+  if (deafened) icons.push({ svg: DEAFENED_ICON, color: 0xFFF23F43 });
+  else if (muted) icons.push({ svg: MUTED_ICON, color: 0xFFF23F43 });
+  else icons.push({ svg: VOICE_ICON, color: 0xFF23A55A });
 
-  if (settings.muteState && state.deafened) {
-    text = "Deafened";
-    color = 0xFFF23F43;
-    svg = DEAFENED_ICON;
-  } else if (settings.muteState && state.muted) {
-    text = "Muted";
-    color = 0xFFF23F43;
-    svg = MUTED_ICON;
+  const details = ["In voice"];
+  if (muted) details.push("Muted");
+  if (deafened) details.push("Deafened");
+  return {
+    text: details.join(" · "),
+    color: muted || deafened ? 0xFFF23F43 : 0xFF23A55A,
+    icons,
+  };
+}
+
+function safeRender(surface, callback, ctx) {
+  try {
+    return callback(ctx);
+  } catch (error) {
+    logErrorOnce("render-" + surface, surface + " indicator render failed:", String(error));
+    return null;
   }
-
-  // Phoenix decorations draw icons next to names. Text alone is only a fallback
-  // on some desktop surfaces, so provide both representations.
-  return { text, color, icons: [{ svg, color }] };
 }
 
 function renderMember(ctx) {
-  return settings.memberList ? rendered(ctx.userId) : null;
+  return settings.memberList ? safeRender("member-list", rendered, ctx && ctx.userId) : null;
 }
 
 function renderHeader(ctx) {
-  return settings.messageHeaders ? rendered(ctx.userId) : null;
+  return settings.messageHeaders ? safeRender("message-header", rendered, ctx && ctx.userId) : null;
 }
 
 function renderProfile(ctx) {
-  return settings.profiles ? rendered(ctx.userId) : null;
+  // ProfileContext.userId is optional when Discord has no user attached to the profile.
+  return settings.profiles ? safeRender("profile", rendered, ctx && ctx.userId) : null;
 }
 
-// Inspect the actual gateway registry exposed by this Sunbird build.
-// The public Phoenix API allows dynamic event-name lookup, but a build may omit
-// individual handles. We enumerate what exists and probe known voice dispatches.
 const gateway = phoenix.gateway;
 const knownVoiceEvents = [
-  // Phoenix JS gateway signals use camelCase, not native Discord dispatch names.
   "voiceStateUpdate",
   "voiceStateUpdateBatch",
   "passiveUpdateV2",
@@ -196,40 +256,31 @@ const knownVoiceEvents = [
   "guildDelete",
   "callCreate",
   "callDelete",
-  // Compatibility probes for builds exposing native dispatch names.
   "VOICE_STATE_UPDATE",
   "VOICE_STATE_UPDATE_BATCH",
   "PASSIVE_UPDATE_V2",
   "READY_SUPPLEMENTAL",
 ];
+
 let exposedGatewayNames = [];
 try {
   exposedGatewayNames = Object.getOwnPropertyNames(gateway);
 } catch (error) {
-  log("warn", "Could not enumerate gateway properties:", String(error));
+  log("warn", "Could not inspect gateway event handles:", String(error));
 }
 if (!exposedGatewayNames.length) {
   try { exposedGatewayNames = Object.keys(gateway); } catch (_) {}
 }
 
-const voiceLikeNames = exposedGatewayNames.filter((name) =>
-  /voice|passive/i.test(name)
-);
-const candidateEvents = Array.from(new Set([
-  ...voiceLikeNames,
-  ...knownVoiceEvents,
-]));
+const voiceLikeNames = exposedGatewayNames.filter((name) => /voice|passive/i.test(name));
+const candidateEvents = Array.from(new Set([...voiceLikeNames, ...knownVoiceEvents]));
 const availableEvents = candidateEvents.filter((name) => {
   try { return gateway[name] != null; } catch (_) { return false; }
 });
 
-log("info", "Gateway inspection — exposed properties:", exposedGatewayNames.length
-  ? exposedGatewayNames.slice(0, 100).join(", ")
-  : "(none enumerable)");
-log("info", "Gateway inspection — voice-related properties:",
-  voiceLikeNames.length ? voiceLikeNames.join(", ") : "(none found)");
-log("info", "Gateway inspection — available JS voice signals:",
-  availableEvents.length ? availableEvents.join(", ") : "(none available)");
+if (!availableEvents.length) {
+  log("error", "No incoming voice gateway events are available. Grant the Gateway permission and reload the plugin.");
+}
 
 let subscribedEvents = 0;
 for (const eventName of availableEvents) {
@@ -239,101 +290,92 @@ for (const eventName of availableEvents) {
   try {
     phoenix.on(signal, (payload) => {
       if (!active) return;
-      const payloadKeys = payload && typeof payload === "object"
-        ? Object.keys(payload).slice(0, 40)
-        : [];
-      log("info", "Gateway event received:", eventName,
-        "payload type:", Array.isArray(payload) ? "array" : typeof payload,
-        "top-level keys:", payloadKeys.join(", ") || "(none)");
-      if ((eventName === "passiveUpdateV2" || eventName === "PASSIVE_UPDATE_V2") && payload && typeof payload === "object") {
-        const guildId = id(payload.guild_id);
-        const updates = payload.updated_voice_states;
-        if (Array.isArray(updates)) {
-          for (const state of updates) {
-            if (state && typeof state === "object") {
-              parseVoiceState({ ...state, guild_id: state.guild_id ?? guildId });
+      try {
+        if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
+          const guildId = id(payload.id ?? payload.guild_id);
+          if (guildId) {
+            for (const [userId, state] of states) {
+              if (state.guildId === guildId) setState(userId, null);
             }
           }
+          return;
         }
-        const removed = payload.removed_voice_states;
-        if (Array.isArray(removed)) {
-          for (const entry of removed) {
-            const userId = id(
-              entry && typeof entry === "object"
-                ? (entry.user_id ?? entry.userId ?? entry.id)
-                : entry
-            );
-            if (userId) setState(userId, null);
+
+        if (eventName === "callDelete" && payload && payload.unavailable !== true) {
+          const channelId = id(payload.channel_id ?? payload.channelId);
+          if (channelId) {
+            for (const [userId, state] of states) {
+              if (state.channelId === channelId) setState(userId, null);
+            }
           }
+          return;
         }
-        return;
+
+        // Includes voice_states AND updated_voice_states on passiveUpdateV2.
+        // Do not special-case-and-return: snapshots and deltas can coexist.
+        parseVoicePayload(payload);
+      } catch (error) {
+        logErrorOnce("gateway-handler-" + eventName,
+          "Could not process", eventName, "gateway data:", String(error));
       }
-      if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
-        const guildId = id(payload.id ?? payload.guild_id);
-        if (guildId) {
-          for (const [userId, state] of states) if (state.guildId === guildId) setState(userId, null);
-        }
-        return;
-      }
-      if (eventName === "callDelete" && payload && payload.unavailable !== true) {
-        const channelId = id(payload.channel_id ?? payload.channelId);
-        if (channelId) {
-          for (const [userId, state] of states) if (state.channelId === channelId) setState(userId, null);
-        }
-        return;
-      }
-      parseVoicePayload(payload);
     });
     subscribedEvents++;
-    log("info", "Attached listener to gateway handle:", eventName);
   } catch (error) {
-    log("warn", "Could not attach listener to", eventName, String(error));
+    log("error", "Could not subscribe to gateway event", eventName + ":", String(error));
   }
 }
 
-if (subscribedEvents === 0) {
-  log("warn", "No incoming gateway signals are available to this plugin. "
-    + "Check that the plugin has been granted the Gateway permission in Sunbird. "
-    + "gateway.onSend is outgoing-only and cannot track other members.");
+if (subscribedEvents > 0) {
+  log("info", "Connected to", subscribedEvents, "incoming gateway event(s).");
+}
+
+function registerSurface(name, register) {
+  try {
+    const handle = register();
+    if (typeof handle !== "function") {
+      log("warn", name + " registration returned no removable handle.");
+      return null;
+    }
+    log("info", name + " enabled.");
+    return handle;
+  } catch (error) {
+    log("error", name + " registration failed:", String(error));
+    return null;
+  }
+}
+
+if (typeof phoenix.ui.addMemberDecoration === "function") {
+  removeMember = registerSurface("Member-list indicator", () =>
+    phoenix.ui.addMemberDecoration({ priority: 0, render: renderMember }));
 } else {
-  log("info", "Voice-related gateway listeners attached:", subscribedEvents);
+  log("error", "Member-list indicator is not supported by this Phoenix build.");
 }
 
-try {
-  if (typeof phoenix.ui.addMemberDecoration === "function") {
-    removeMember = phoenix.ui.addMemberDecoration({ priority: 0, render: renderMember });
-    log("info", "Member-list decoration registered.");
-  } else {
-    log("warn", "phoenix.ui.addMemberDecoration is unavailable in this build.");
-  }
+if (typeof phoenix.ui.addMessageHeaderDecoration === "function") {
+  removeHeader = registerSurface("Message-header indicator", () =>
+    phoenix.ui.addMessageHeaderDecoration({ priority: 0, render: renderHeader }));
+} else {
+  log("warn", "Message-header indicators are not supported by this Phoenix build.");
+}
 
-  if (typeof phoenix.ui.addMessageHeaderDecoration === "function") {
-    removeHeader = phoenix.ui.addMessageHeaderDecoration({ priority: 0, render: renderHeader });
-    log("info", "Message-header decoration registered.");
-  } else {
-    log("warn", "phoenix.ui.addMessageHeaderDecoration is unavailable in this build.");
-  }
-
-  if (typeof phoenix.ui.addProfileSection === "function") {
-    removeProfile = phoenix.ui.addProfileSection({
+if (typeof phoenix.ui.addProfileSection === "function") {
+  removeProfile = registerSurface("Profile voice status", () =>
+    phoenix.ui.addProfileSection({
       title: "Voice status",
       priority: 0,
       render: renderProfile,
-    });
-    log("info", "Profile section registered.");
-  } else {
-    log("warn", "phoenix.ui.addProfileSection is unavailable in this build.");
-  }
-} catch (error) {
-  log("error", "UI registration failed:", String(error));
+    }));
+} else {
+  log("warn", "Profile sections are not supported by this Phoenix build.");
 }
 
 phoenix.onUnload(() => {
   active = false;
   states.clear();
-  try { removeMember?.(); } catch (_) {}
-  try { removeHeader?.(); } catch (_) {}
-  try { removeProfile?.(); } catch (_) {}
+  try { removeMember?.(); } catch (error) { log("warn", "Could not remove member-list indicator:", String(error)); }
+  try { removeHeader?.(); } catch (error) { log("warn", "Could not remove message-header indicator:", String(error)); }
+  try { removeProfile?.(); } catch (error) { log("warn", "Could not remove profile section:", String(error)); }
+  log("info", "Plugin unloaded.");
 });
 
-log("info", "Plugin initialized; Desktop gateway signal inspection completed.");
+log("info", "Plugin loaded successfully (Desktop).");
