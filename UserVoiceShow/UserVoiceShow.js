@@ -1,16 +1,16 @@
+// @name UserVoiceShow
+// @description Shows live voice, mute, and deafen indicators on supported Phoenix Desktop builds.
+// @version 1.8.0
+// @author Hyper_DetecTive
+// @platform desktop
+// @permissions gateway
+
 /*
  * UserVoiceShow — Sunbird / Discord Phoenix plugin.
  * Built by Hyper_DetecTive.
  * Uses the public Phoenix plugin API documented in crates/runtime/phoenix.d.ts.
  * SPDX-License-Identifier: EUPL-1.2
  */
-// @name UserVoiceShow
-// @description Shows live voice, mute, and deafen indicators on supported Phoenix Desktop builds.
-// @version 1.7.0
-// @author Hyper_DetecTive
-// @platform desktop
-// @permissions gateway
-
 "use strict";
 
 const settings = phoenix.settings.define({
