@@ -6,7 +6,7 @@
  */
 // @name UserVoiceShow
 // @description Shows live voice, mute and deafen indicators beside users.
-// @version 1.4.0
+// @version 1.5.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -170,16 +170,58 @@ function renderProfile(ctx) {
   return settings.profiles ? rendered(ctx.userId) : null;
 }
 
-// The public API defines gateway handles as phoenix.gateway.<camelCaseEvent>
-// and listeners as phoenix.on(handle, callback). Voice events are untyped in
-// some Phoenix API revisions, so their payload is intentionally treated as unknown.
-const voiceSignal = phoenix.gateway.voiceStateUpdate;
+// Gateway handles use the exact Discord dispatch names. The public API's
+// typed camelCase list does not include voice events, but its string index
+// exposes registered events such as "VOICE_STATE_UPDATE".
+const gatewayEvents = [
+  "VOICE_STATE_UPDATE",
+  "VOICE_STATE_UPDATE_BATCH",
+  "PASSIVE_UPDATE_V2",
+  "READY_SUPPLEMENTAL",
+  "GUILD_CREATE",
+];
 
-if (voiceSignal) {
-  phoenix.on(voiceSignal, parseVoicePayload);
-  log("info", "Subscribed to phoenix.gateway.voiceStateUpdate.");
+let subscribedEvents = 0;
+for (const eventName of gatewayEvents) {
+  const signal = phoenix.gateway[eventName];
+  if (!signal) continue;
+
+  phoenix.on(signal, (payload) => {
+    if (eventName === "PASSIVE_UPDATE_V2" && payload && typeof payload === "object") {
+      const guildId = id(payload.guild_id);
+      const updates = payload.updated_voice_states;
+      if (Array.isArray(updates)) {
+        for (const state of updates) {
+          if (state && typeof state === "object") {
+            parseVoiceState({ ...state, guild_id: state.guild_id ?? guildId });
+          }
+        }
+      }
+      const removed = payload.removed_voice_states;
+      if (Array.isArray(removed)) {
+        for (const entry of removed) {
+          const userId = id(
+            entry && typeof entry === "object"
+              ? (entry.user_id ?? entry.userId ?? entry.id)
+              : entry
+          );
+          if (userId) setState(userId, null);
+        }
+      }
+      return;
+    }
+
+    parseVoicePayload(payload);
+  });
+
+  subscribedEvents++;
+  log("info", "Subscribed to gateway event:", eventName);
+}
+
+if (subscribedEvents === 0) {
+  log("error", "No supported voice-state gateway events are available in this Phoenix build.");
 } else {
-  log("error", "This Phoenix build does not expose phoenix.gateway.voiceStateUpdate. Live voice indicators cannot work until the host exposes that event.");
+  log("info", "Voice-state gateway subscriptions active:", subscribedEvents);
 }
 
 try {
