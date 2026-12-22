@@ -283,8 +283,9 @@ for (const eventName of availableEvents) {
 }
 
 if (subscribedEvents === 0) {
-  log("warn", "Voice indicators are inactive: this Phoenix build exposes no incoming voice-state JS signals. "
-    + "The diagnostic above lists the handles this build does expose.");
+  log("warn", "No incoming gateway signals are available to this plugin. "
+    + "Check that the plugin has been granted the Gateway permission in Sunbird. "
+    + "gateway.onSend is outgoing-only and cannot track other members.");
 } else {
   log("info", "Voice-related gateway listeners attached:", subscribedEvents);
 }
