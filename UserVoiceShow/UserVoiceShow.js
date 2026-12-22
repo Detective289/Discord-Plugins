@@ -116,7 +116,9 @@ function cacheGuildMetadata(payload, inheritedGuildId = null) {
   if (payload.guilds != null) {
     if (Array.isArray(payload.guilds)) cacheGuildMetadata(payload.guilds, null);
     else if (typeof payload.guilds === "object") {
-      for (const guild of Object.values(payload.guilds)) cacheGuildMetadata(guild, null);
+      for (const [guildId, guild] of Object.entries(payload.guilds)) {
+        cacheGuildMetadata(guild, guildId);
+      }
     }
   }
   if (payload.guild != null) cacheGuildMetadata(payload.guild, guildId);
