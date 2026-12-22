@@ -1,6 +1,6 @@
 // @name UserVoiceShow
 // @description Shows live voice, mute, and deafen indicators on supported Phoenix Desktop builds.
-// @version 1.8.0
+// @version 1.9.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -143,22 +143,31 @@ function parseVoicePayload(payload, inheritedGuildId = null) {
   }
 }
 
+const VOICE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const MUTED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
+const DEAFENED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a9 9 0 0 0-9 9v7a3 3 0 0 0 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3a3 3 0 0 0 3-3v-7a9 9 0 0 0-9-9zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
+
 function rendered(userId) {
   const state = states.get(id(userId));
   if (!state) return null;
 
-  let text = "🔊 In voice";
+  let text = "In voice";
   let color = 0xFF23A55A;
+  let svg = VOICE_ICON;
 
   if (settings.muteState && state.deafened) {
-    text = "🔕 Deafened";
+    text = "Deafened";
     color = 0xFFF23F43;
+    svg = DEAFENED_ICON;
   } else if (settings.muteState && state.muted) {
-    text = "🔇 Muted";
+    text = "Muted";
     color = 0xFFF23F43;
+    svg = MUTED_ICON;
   }
 
-  return { text, color };
+  // Phoenix decorations draw icons next to names. Text alone is only a fallback
+  // on some desktop surfaces, so provide both representations.
+  return { text, color, icons: [{ svg, color }] };
 }
 
 function renderMember(ctx) {
