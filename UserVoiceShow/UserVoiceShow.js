@@ -1,6 +1,6 @@
 // @name UserVoiceShow
-// @description Shows live voice, mute, and deafen indicators in Desktop member lists, message headers, and profiles.
-// @version 1.11.0
+// @description Shows mutual-server voice indicators and detailed shared voice status in Desktop profiles.
+// @version 1.12.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -43,6 +43,9 @@ const settings = phoenix.settings.define({
 });
 
 const states = new Map();
+const guildNames = new Map();
+const channelNames = new Map();
+const userNames = new Map();
 let removeMember;
 let removeHeader;
 let removeProfile;
@@ -87,6 +90,33 @@ function refreshAll() {
   for (const userId of states.keys()) redraw(userId);
 }
 
+function cacheGuildMetadata(payload, inheritedGuildId = null) {
+  if (!payload || typeof payload !== "object") return;
+  if (Array.isArray(payload)) {
+    for (const item of payload) cacheGuildMetadata(item, inheritedGuildId);
+    return;
+  }
+
+  const guildId = id(payload.guild_id ?? payload.guildId) ??
+    (Array.isArray(payload.channels) ? id(payload.id) : null) ??
+    inheritedGuildId;
+
+  if (guildId && typeof payload.name === "string" && payload.name) {
+    guildNames.set(guildId, payload.name);
+  }
+
+  if (guildId && Array.isArray(payload.channels)) {
+    for (const channel of payload.channels) {
+      if (channel && channel.id != null && typeof channel.name === "string") {
+        channelNames.set(guildId + ":" + String(channel.id), channel.name);
+      }
+    }
+  }
+
+  if (payload.guilds != null) cacheGuildMetadata(payload.guilds, null);
+  if (payload.guild != null) cacheGuildMetadata(payload.guild, guildId);
+}
+
 function setState(userId, next) {
   const user = id(userId);
   if (!user) return;
@@ -102,7 +132,8 @@ function setState(userId, next) {
     previous.channelId !== next.channelId ||
     previous.guildId !== next.guildId ||
     previous.muted !== next.muted ||
-    previous.deafened !== next.deafened
+    previous.deafened !== next.deafened ||
+    previous.displayName !== next.displayName
   ) {
     states.set(user, next);
     redraw(user);
@@ -119,15 +150,27 @@ function parseVoiceState(payload, inheritedGuildId = null, fallbackUserId = null
   );
   if (!userId) return;
 
+  const member = payload.member && typeof payload.member === "object" ? payload.member : null;
+  const user = payload.user && typeof payload.user === "object"
+    ? payload.user
+    : (member && member.user && typeof member.user === "object" ? member.user : null);
+  const displayName = id(member && member.nick) ??
+    id(user && (user.global_name ?? user.username)) ??
+    id(payload.username);
+  if (displayName) userNames.set(userId, displayName);
+
   const channelId = id(payload.channel_id ?? payload.channelId);
-  if (!channelId) {
+  const guildId = id(payload.guild_id ?? payload.guildId) ?? inheritedGuildId;
+  // Only guild voice states are shown: group calls and other non-server calls are excluded.
+  if (!channelId || !guildId) {
     setState(userId, null);
     return;
   }
 
   setState(userId, {
     channelId,
-    guildId: id(payload.guild_id ?? payload.guildId) ?? inheritedGuildId,
+    guildId,
+    displayName: displayName ?? userNames.get(userId) ?? null,
     muted: !!(payload.self_mute ?? payload.selfMute) || !!payload.mute,
     deafened: !!(payload.self_deaf ?? payload.selfDeaf) || !!payload.deaf,
   });
@@ -256,7 +299,37 @@ function renderHeader(ctx) {
 
 function renderProfile(ctx) {
   // ProfileContext.userId is optional when Discord has no user attached to the profile.
-  const result = settings.profiles ? safeRender("profile", rendered, ctx && ctx.userId) : null;
+  const result = settings.profiles
+    ? safeRender("profile", (userId) => {
+        const targetId = id(userId);
+        const state = targetId && states.get(targetId);
+        if (!state || !state.guildId) return null;
+
+        const channelName = channelNames.get(state.guildId + ":" + state.channelId) || "Unknown voice channel";
+        const guildName = guildNames.get(state.guildId) || "Unknown server";
+        const others = [];
+        for (const [otherId, otherState] of states) {
+          if (
+            otherId !== targetId &&
+            otherState.guildId === state.guildId &&
+            otherState.channelId === state.channelId
+          ) {
+            others.push(otherState.displayName || userNames.get(otherId) || ("User " + otherId.slice(-4)));
+          }
+        }
+
+        const status = [];
+        if (settings.muteState && state.muted) status.push("Muted");
+        if (settings.muteState && state.deafened) status.push("Deafened");
+        const lines = [
+          "Voice channel: " + channelName,
+          "Server: " + guildName,
+          others.length ? "With: " + others.join(", ") : "With: No other tracked members",
+        ];
+        if (status.length) lines.push("Status: " + status.join(" · "));
+        return { text: lines.join("\n"), color: status.length ? 0xFFF23F43 : 0xFF23A55A };
+      }, ctx && ctx.userId)
+    : null;
   if (result && !renderedSurfaces.has("profile")) {
     renderedSurfaces.add("profile");
     log("info", "Profile render confirmed for a tracked voice user.");
@@ -309,11 +382,22 @@ for (const eventName of availableEvents) {
     phoenix.on(signal, (payload) => {
       if (!active) return;
       try {
+        if (eventName === "guildCreate" || eventName === "readySupplemental") {
+          cacheGuildMetadata(payload);
+          for (const [userId, state] of states) {
+            if (state.guildId && guildNames.has(state.guildId)) redraw(userId);
+          }
+        }
+
         if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
           const guildId = id(payload.id ?? payload.guild_id);
           if (guildId) {
             for (const [userId, state] of states) {
               if (state.guildId === guildId) setState(userId, null);
+            }
+            guildNames.delete(guildId);
+            for (const key of channelNames.keys()) {
+              if (key.startsWith(guildId + ":")) channelNames.delete(key);
             }
           }
           return;
@@ -404,6 +488,9 @@ if (typeof phoenix.ui.addProfileSection === "function") {
 phoenix.onUnload(() => {
   active = false;
   states.clear();
+  guildNames.clear();
+  channelNames.clear();
+  userNames.clear();
   try { removeMember?.(); } catch (error) { log("warn", "Could not remove member-list indicator:", String(error)); }
   try { removeHeader?.(); } catch (error) { log("warn", "Could not remove message-header indicator:", String(error)); }
   try { removeProfile?.(); } catch (error) { log("warn", "Could not remove profile section:", String(error)); }
