@@ -19,10 +19,16 @@ Install the single maintained plugin file:
 
 After enabling or reloading it, inspect the plugin logs for messages beginning with `[UserVoiceShow]`.
 
-## What is needed for full functionality
+## Troubleshooting
 
-Sunbird must expose incoming voice-state dispatches to JavaScript plugins through its supported Phoenix API. Once those handles are available, this plugin can subscribe to them and populate the indicators.
+If the plugin reports no incoming gateway signals after reload:
 
+1. Open Sunbird's plugin details/permissions for `UserVoiceShow`.
+2. Make sure the `gateway` permission is granted.
+3. Reload the plugin (or restart Sunbird Desktop if the permission change requests it).
+4. Check for `Voice-related gateway listeners attached` in the plugin log.
+
+If the permission is granted but no voice signals are exposed, the installed Sunbird build does not provide those events to JavaScript plugins; the plugin cannot synthesize other members' voice states from `gateway.onSend`.
 ## License
 
 EUPL-1.2. See [LICENSE-EUPL-1.2.txt](../LICENSE-EUPL-1.2.txt).
