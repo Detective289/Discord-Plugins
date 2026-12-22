@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: EUPL-1.2
  */
 // @name UserVoiceShow
-// @description Shows live voice, mute and deafen indicators beside users.
-// @version 1.6.0
+// @description Shows voice indicators when supported by Phoenix; includes gateway diagnostics.
+// @version 1.6.1
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -256,7 +256,7 @@ for (const eventName of availableEvents) {
 }
 
 if (subscribedEvents === 0) {
-  log("error", "No voice-state gateway handles are exposed by this Phoenix build. "
+  log("warn", "Voice indicators are inactive: this Phoenix build exposes no incoming voice-state gateway handles. "
     + "The diagnostic above lists the handles this build does expose.");
 } else {
   log("info", "Voice-related gateway listeners attached:", subscribedEvents);
