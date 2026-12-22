@@ -1,6 +1,6 @@
 // @name UserVoiceShow
-// @description Shows mutual-server voice indicators and detailed shared voice status in Desktop profiles.
-// @version 1.12.0
+// @description Shows live mutual-server voice indicators and shared voice details in Desktop profiles.
+// @version 1.13.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -16,44 +16,43 @@ const settings = phoenix.settings.define({
   memberList: {
     type: "switch",
     title: "Show in member list",
-    description: "Show voice status beside names in member lists.",
+    description: "Show a voice indicator beside connected members.",
     default: true,
-    onChange: () => refreshAll(),
+    onChange: refreshAll,
   },
   messageHeaders: {
     type: "switch",
     title: "Show in message headers",
-    description: "Show voice status beside message authors.",
+    description: "Show a voice indicator beside message authors.",
     default: true,
-    onChange: () => refreshAll(),
+    onChange: refreshAll,
   },
   profiles: {
     type: "switch",
-    title: "Show in profiles",
-    description: "Show voice status in the profile's main tab.",
+    title: "Show profile voice details",
+    description: "Show a live Voice status tab on user profiles.",
     default: true,
-    onChange: () => refreshAll(),
+    onChange: refreshAll,
   },
   muteState: {
     type: "switch",
     title: "Show mute and deafen state",
     default: true,
-    onChange: () => refreshAll(),
+    onChange: refreshAll,
   },
 });
 
-const states = new Map();
+const voiceStates = new Map();
 const guildNames = new Map();
 const channelNames = new Map();
 const userNames = new Map();
-let removeMember;
-let removeHeader;
-let removeProfile;
-let active = true;
 const loggedErrors = new Set();
 const receivedEvents = new Set();
-const renderedSurfaces = new Set();
-let trackedStateLogged = false;
+const confirmedRenders = new Set();
+let removeMember = null;
+let removeHeader = null;
+let removeProfileTab = null;
+let active = true;
 
 function log(level, ...args) {
   try {
@@ -68,40 +67,41 @@ function logErrorOnce(key, ...args) {
   log("error", ...args);
 }
 
-function id(value) {
+function asId(value) {
   return value == null || value === "" ? null : String(value);
 }
 
 function redraw(userId) {
-  const user = id(userId);
-  if (!user) return;
-  try { removeMember?.update?.(user); } catch (error) {
-    logErrorOnce("member-update", "Member-list refresh failed:", String(error));
-  }
-  try { removeHeader?.update?.(user); } catch (error) {
-    logErrorOnce("header-update", "Message-header refresh failed:", String(error));
-  }
-  try { removeProfile?.update?.(user); } catch (error) {
-    logErrorOnce("profile-update", "Profile refresh failed:", String(error));
-  }
+  const target = asId(userId);
+  if (!target) return;
+  try { removeMember && removeMember.update && removeMember.update(target); }
+  catch (error) { logErrorOnce("member-update", "Member indicator refresh failed:", String(error)); }
+  try { removeHeader && removeHeader.update && removeHeader.update(target); }
+  catch (error) { logErrorOnce("header-update", "Message-header refresh failed:", String(error)); }
+  try { removeProfileTab && removeProfileTab.update && removeProfileTab.update(target); }
+  catch (error) { logErrorOnce("profile-update", "Profile voice tab refresh failed:", String(error)); }
 }
 
 function refreshAll() {
-  for (const userId of states.keys()) redraw(userId);
+  const ids = new Set([...voiceStates.keys()]);
+  for (const userId of ids) redraw(userId);
 }
 
-function cacheGuildMetadata(payload, inheritedGuildId = null) {
+function cacheGuildMetadata(payload, inheritedGuildId) {
   if (!payload || typeof payload !== "object") return;
+
   if (Array.isArray(payload)) {
     for (const item of payload) cacheGuildMetadata(item, inheritedGuildId);
     return;
   }
 
-  const guildId = id(payload.guild_id ?? payload.guildId) ??
-    (Array.isArray(payload.channels) ? id(payload.id) : null) ??
-    inheritedGuildId;
+  const guildId =
+    asId(payload.guild_id ?? payload.guildId) ??
+    (payload.channels != null ? asId(payload.id) : null) ??
+    inheritedGuildId ??
+    null;
 
-  if (guildId && typeof payload.name === "string" && payload.name) {
+  if (guildId && typeof payload.name === "string" && payload.name.trim()) {
     guildNames.set(guildId, payload.name);
   }
 
@@ -113,128 +113,153 @@ function cacheGuildMetadata(payload, inheritedGuildId = null) {
     }
   }
 
-  if (payload.guilds != null) {
-    if (Array.isArray(payload.guilds)) cacheGuildMetadata(payload.guilds, null);
-    else if (typeof payload.guilds === "object") {
-      for (const [guildId, guild] of Object.entries(payload.guilds)) {
-        cacheGuildMetadata(guild, guildId);
+  if (payload.guilds && typeof payload.guilds === "object") {
+    if (Array.isArray(payload.guilds)) {
+      cacheGuildMetadata(payload.guilds, null);
+    } else {
+      for (const [key, guild] of Object.entries(payload.guilds)) {
+        cacheGuildMetadata(guild, key);
       }
     }
   }
-  if (payload.guild != null) cacheGuildMetadata(payload.guild, guildId);
+
+  if (payload.guild && typeof payload.guild === "object") {
+    cacheGuildMetadata(payload.guild, guildId);
+  }
 }
 
-function setState(userId, next) {
-  const user = id(userId);
-  if (!user) return;
+function updateState(userId, nextState) {
+  const target = asId(userId);
+  if (!target) return;
 
-  const previous = states.get(user);
-  if (!next || !next.channelId) {
-    if (states.delete(user)) redraw(user);
+  const previous = voiceStates.get(target);
+  if (!nextState || !nextState.channelId || !nextState.guildId) {
+    if (voiceStates.delete(target)) redraw(target);
     return;
   }
 
-  if (
-    !previous ||
-    previous.channelId !== next.channelId ||
-    previous.guildId !== next.guildId ||
-    previous.muted !== next.muted ||
-    previous.deafened !== next.deafened ||
-    previous.displayName !== next.displayName
-  ) {
-    states.set(user, next);
-    redraw(user);
+  const changed = !previous ||
+    previous.channelId !== nextState.channelId ||
+    previous.guildId !== nextState.guildId ||
+    previous.muted !== nextState.muted ||
+    previous.deafened !== nextState.deafened ||
+    previous.displayName !== nextState.displayName;
+
+  if (changed) {
+    voiceStates.set(target, nextState);
+    redraw(target);
   }
 }
 
-function parseVoiceState(payload, inheritedGuildId = null, fallbackUserId = null) {
+function parseVoiceState(payload, inheritedGuildId, fallbackUserId) {
   if (!payload || typeof payload !== "object") return;
 
-  const userId = id(
-    payload.user_id ?? payload.userId ??
-    (payload.user && (payload.user.id ?? payload.user.user_id)) ??
-    fallbackUserId
-  );
-  if (!userId) return;
-
-  const member = payload.member && typeof payload.member === "object" ? payload.member : null;
   const user = payload.user && typeof payload.user === "object"
     ? payload.user
-    : (member && member.user && typeof member.user === "object" ? member.user : null);
-  const displayName = id(member && member.nick) ??
-    id(user && (user.global_name ?? user.username)) ??
-    id(payload.username);
-  if (displayName) userNames.set(userId, displayName);
+    : (payload.member && payload.member.user && typeof payload.member.user === "object"
+      ? payload.member.user
+      : null);
 
-  const channelId = id(payload.channel_id ?? payload.channelId);
-  const guildId = id(payload.guild_id ?? payload.guildId) ?? inheritedGuildId;
-  // Only guild voice states are shown: group calls and other non-server calls are excluded.
+  const target = asId(
+    payload.user_id ??
+    payload.userId ??
+    (user && user.id) ??
+    fallbackUserId
+  );
+  if (!target) return;
+
+  const member = payload.member && typeof payload.member === "object"
+    ? payload.member
+    : null;
+  const displayName =
+    asId(member && member.nick) ??
+    asId(user && (user.global_name || user.username)) ??
+    asId(payload.username);
+
+  if (displayName) userNames.set(target, displayName);
+
+  const channelId = asId(payload.channel_id ?? payload.channelId);
+  const guildId = asId(payload.guild_id ?? payload.guildId) ?? inheritedGuildId ?? null;
+
+  // Only server voice states are represented. A null channel/guild removes stale state.
   if (!channelId || !guildId) {
-    setState(userId, null);
+    updateState(target, null);
     return;
   }
 
-  setState(userId, {
+  updateState(target, {
     channelId,
     guildId,
-    displayName: displayName ?? userNames.get(userId) ?? null,
-    muted: !!(payload.self_mute ?? payload.selfMute) || !!payload.mute,
-    deafened: !!(payload.self_deaf ?? payload.selfDeaf) || !!payload.deaf,
+    displayName: displayName || userNames.get(target) || null,
+    muted: payload.self_mute === true || payload.mute === true,
+    deafened: payload.self_deaf === true || payload.deaf === true,
   });
 }
 
 function parseVoiceCollection(collection, guildId) {
   if (collection == null) return;
+
   if (Array.isArray(collection)) {
-    for (const state of collection) parseVoicePayload(state, guildId);
+    for (const entry of collection) parseVoicePayload(entry, guildId);
     return;
   }
+
   if (typeof collection !== "object") return;
 
   if (
-    collection.user_id != null || collection.userId != null ||
-    collection.user != null || collection.channel_id != null ||
+    collection.user_id != null ||
+    collection.userId != null ||
+    collection.user != null ||
+    collection.channel_id != null ||
     collection.channelId != null
   ) {
-    parseVoiceState(collection, guildId);
+    parseVoiceState(collection, guildId, null);
     return;
   }
 
-  // Some gateway snapshots represent voice states as an object keyed by user ID.
-  for (const [userId, state] of Object.entries(collection)) {
-    if (state && typeof state === "object") parseVoiceState(state, guildId, userId);
+  // Some snapshots are keyed by user id rather than being arrays.
+  for (const [userId, entry] of Object.entries(collection)) {
+    if (entry && typeof entry === "object") parseVoiceState(entry, guildId, userId);
   }
 }
 
-function removeVoiceStates(collection) {
+function removeVoiceStates(collection, guildId) {
   if (!Array.isArray(collection)) return;
   for (const entry of collection) {
-    const userId = id(
+    const target = asId(
       entry && typeof entry === "object"
         ? (entry.user_id ?? entry.userId ?? entry.id ?? (entry.user && entry.user.id))
         : entry
     );
-    if (userId) setState(userId, null);
+    if (!target) continue;
+    const existing = voiceStates.get(target);
+    if (!guildId || (existing && existing.guildId === guildId)) {
+      updateState(target, null);
+    }
   }
 }
 
-function parseVoicePayload(payload, inheritedGuildId = null) {
+function parseVoicePayload(payload, inheritedGuildId) {
   if (!active || payload == null) return;
+
   if (Array.isArray(payload)) {
     for (const item of payload) parseVoicePayload(item, inheritedGuildId);
     return;
   }
   if (typeof payload !== "object") return;
 
-  const guildId = id(payload.guild_id ?? payload.guildId) ??
-    (payload.voice_states != null ? id(payload.id) : null) ??
-    inheritedGuildId;
+  const guildId =
+    asId(payload.guild_id ?? payload.guildId) ??
+    (payload.voice_states != null ? asId(payload.id) : null) ??
+    inheritedGuildId ??
+    null;
 
   if (
-    payload.user_id != null || payload.userId != null ||
+    payload.user_id != null ||
+    payload.userId != null ||
     (payload.user != null && (payload.channel_id != null || payload.channelId != null))
   ) {
-    parseVoiceState(payload, guildId);
+    parseVoiceState(payload, guildId, null);
   }
 
   for (const key of [
@@ -248,104 +273,125 @@ function parseVoicePayload(payload, inheritedGuildId = null) {
     if (payload[key] != null) parseVoiceCollection(payload[key], guildId);
   }
 
+  // PASSIVE_UPDATE_V2 carries removals as user IDs scoped to its guild_id.
+  if (payload.removed_voice_states != null || payload.removedVoiceStates != null) {
+    removeVoiceStates(
+      payload.removed_voice_states ?? payload.removedVoiceStates,
+      guildId
+    );
+  }
+
   if (payload.guilds != null) parseVoicePayload(payload.guilds, null);
-  removeVoiceStates(payload.removed_voice_states ?? payload.removedVoiceStates);
 }
 
-const VOICE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const SPEAKER_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
 const MUTED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
 const DEAFENED_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 2a9 9 0 0 0-9 9v7a3 3 0 0 0 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3a3 3 0 0 0 3-3v-7a9 9 0 0 0-9-9zM3.3 4.7l1.4-1.4 16 16-1.4 1.4z"/></svg>';
 
-function rendered(userId) {
-  const state = states.get(id(userId));
+function renderIndicator(userId) {
+  const state = voiceStates.get(asId(userId));
   if (!state) return null;
 
-  const muted = !!settings.muteState && state.muted;
-  const deafened = !!settings.muteState && state.deafened;
-  const icons = [];
-  if (deafened) icons.push({ svg: DEAFENED_ICON, color: 0xFFF23F43 });
-  else if (muted) icons.push({ svg: MUTED_ICON, color: 0xFFF23F43 });
-  else icons.push({ svg: VOICE_ICON, color: 0xFF23A55A });
+  const muted = settings.muteState && state.muted;
+  const deafened = settings.muteState && state.deafened;
+  const icon = deafened
+    ? DEAFENED_ICON
+    : muted
+      ? MUTED_ICON
+      : SPEAKER_ICON;
 
-  const details = ["In voice"];
-  if (muted) details.push("Muted");
-  if (deafened) details.push("Deafened");
   return {
-    text: details.join(" · "),
+    text: deafened ? "Deafened" : muted ? "Muted" : "In voice",
     color: muted || deafened ? 0xFFF23F43 : 0xFF23A55A,
-    icons,
+    icons: [{
+      svg: icon,
+      color: muted || deafened ? 0xFFF23F43 : 0xFF23A55A,
+    }],
   };
 }
 
-function safeRender(surface, callback, ctx) {
-  try {
-    return callback(ctx);
-  } catch (error) {
-    logErrorOnce("render-" + surface, surface + " indicator render failed:", String(error));
-    return null;
-  }
-}
-
 function renderMember(ctx) {
-  const result = settings.memberList ? safeRender("member-list", rendered, ctx && ctx.userId) : null;
-  if (result && !renderedSurfaces.has("member-list")) {
-    renderedSurfaces.add("member-list");
-    log("info", "Member-list render confirmed for a tracked voice user.");
+  if (!settings.memberList || !ctx || !ctx.userId) return null;
+  const result = renderIndicator(ctx.userId);
+  if (result && !confirmedRenders.has("member")) {
+    confirmedRenders.add("member");
+    log("info", "Member-list indicator render confirmed.");
   }
   return result;
 }
 
 function renderHeader(ctx) {
-  const result = settings.messageHeaders ? safeRender("message-header", rendered, ctx && ctx.userId) : null;
-  if (result && !renderedSurfaces.has("message-header")) {
-    renderedSurfaces.add("message-header");
-    log("info", "Message-header render confirmed for a tracked voice user.");
+  if (!settings.messageHeaders || !ctx || !ctx.userId) return null;
+  const result = renderIndicator(ctx.userId);
+  if (result && !confirmedRenders.has("header")) {
+    confirmedRenders.add("header");
+    log("info", "Message-header indicator render confirmed.");
   }
   return result;
 }
 
-function renderProfile(ctx) {
-  // ProfileContext.userId is optional when Discord has no user attached to the profile.
-  const result = settings.profiles
-    ? safeRender("profile", (userId) => {
-        const targetId = id(userId);
-        const state = targetId && states.get(targetId);
-        if (!state || !state.guildId) return null;
+function profileBlocks(ctx) {
+  if (!settings.profiles || !ctx || !ctx.userId) return [];
+  const target = asId(ctx.userId);
+  if (!target) return [];
 
-        const channelName = channelNames.get(state.guildId + ":" + state.channelId) || "Unknown voice channel";
-        const guildName = guildNames.get(state.guildId) || "Unknown server";
-        const others = [];
-        for (const [otherId, otherState] of states) {
-          if (
-            otherId !== targetId &&
-            otherState.guildId === state.guildId &&
-            otherState.channelId === state.channelId
-          ) {
-            others.push(otherState.displayName || userNames.get(otherId) || ("User " + otherId.slice(-4)));
-          }
-        }
-
-        const status = [];
-        if (settings.muteState && state.muted) status.push("Muted");
-        if (settings.muteState && state.deafened) status.push("Deafened");
-        const lines = [
-          "Voice channel: " + channelName,
-          "Server: " + guildName,
-          others.length ? "With: " + others.join(", ") : "With: No other tracked members",
-        ];
-        if (status.length) lines.push("Status: " + status.join(" · "));
-        return { text: lines.join("\n"), color: status.length ? 0xFFF23F43 : 0xFF23A55A };
-      }, ctx && ctx.userId)
-    : null;
-  if (result && !renderedSurfaces.has("profile")) {
-    renderedSurfaces.add("profile");
-    log("info", "Profile render confirmed for a tracked voice user.");
+  const state = voiceStates.get(target);
+  if (!state) {
+    return [{
+      type: "text",
+      title: "Voice status",
+      text: "Not currently in a tracked server voice channel.",
+    }];
   }
-  return result;
+
+  const channelName =
+    channelNames.get(state.guildId + ":" + state.channelId) ||
+    "Voice channel (" + state.channelId.slice(-4) + ")";
+  const serverName =
+    guildNames.get(state.guildId) ||
+    "Server (" + state.guildId.slice(-4) + ")";
+
+  const others = [];
+  for (const [otherId, otherState] of voiceStates) {
+    if (
+      otherId !== target &&
+      otherState.guildId === state.guildId &&
+      otherState.channelId === state.channelId
+    ) {
+      others.push(
+        otherState.displayName ||
+        userNames.get(otherId) ||
+        ("User " + otherId.slice(-4))
+      );
+    }
+  }
+
+  const status = [];
+  if (settings.muteState && state.muted) status.push("Muted");
+  if (settings.muteState && state.deafened) status.push("Deafened");
+
+  const blocks = [
+    { type: "text", title: "Voice channel", text: channelName },
+    { type: "text", title: "Server", text: serverName },
+    {
+      type: "text",
+      title: "Also in this channel",
+      text: others.length ? others.join("\n") : "No other tracked members.",
+    },
+  ];
+  if (status.length) {
+    blocks.push({ type: "text", title: "Voice state", text: status.join(" · ") });
+  }
+
+  if (!confirmedRenders.has("profile")) {
+    confirmedRenders.add("profile");
+    log("info", "Profile voice tab render confirmed.");
+  }
+  return blocks;
 }
 
 const gateway = phoenix.gateway;
-const knownVoiceEvents = [
+const knownEvents = [
   "voiceStateUpdate",
   "voiceStateUpdateBatch",
   "passiveUpdateV2",
@@ -354,113 +400,100 @@ const knownVoiceEvents = [
   "guildDelete",
   "callCreate",
   "callDelete",
-  "VOICE_STATE_UPDATE",
-  "VOICE_STATE_UPDATE_BATCH",
-  "PASSIVE_UPDATE_V2",
-  "READY_SUPPLEMENTAL",
 ];
 
-let exposedGatewayNames = [];
+let exposedNames = [];
 try {
-  exposedGatewayNames = Object.getOwnPropertyNames(gateway);
+  exposedNames = Object.getOwnPropertyNames(gateway);
 } catch (error) {
-  log("warn", "Could not inspect gateway event handles:", String(error));
-}
-if (!exposedGatewayNames.length) {
-  try { exposedGatewayNames = Object.keys(gateway); } catch (_) {}
+  log("warn", "Could not inspect incoming gateway signals:", String(error));
 }
 
-const voiceLikeNames = exposedGatewayNames.filter((name) => /voice|passive/i.test(name));
-const candidateEvents = Array.from(new Set([...voiceLikeNames, ...knownVoiceEvents]));
-const availableEvents = candidateEvents.filter((name) => {
-  try { return gateway[name] != null; } catch (_) { return false; }
-});
-
-if (!availableEvents.length) {
-  log("error", "No incoming voice gateway events are available. Grant the Gateway permission and reload the plugin.");
-}
-
-let subscribedEvents = 0;
-for (const eventName of availableEvents) {
-  const signal = gateway[eventName];
+const subscriptions = [];
+for (const eventName of knownEvents) {
+  let signal;
+  try { signal = gateway[eventName]; } catch (_) { signal = null; }
   if (!signal) continue;
 
   try {
     phoenix.on(signal, (payload) => {
       if (!active) return;
+
       try {
         if (eventName === "guildCreate" || eventName === "readySupplemental") {
-          cacheGuildMetadata(payload);
-          for (const [userId, state] of states) {
-            if (state.guildId && guildNames.has(state.guildId)) redraw(userId);
-          }
+          cacheGuildMetadata(payload, null);
         }
 
-        if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
-          const guildId = id(payload.id ?? payload.guild_id);
+        if (eventName === "readySupplemental") {
+          // This event is the login snapshot; replace old server state before reading it.
+          for (const [userId, state] of [...voiceStates]) {
+            if (state.guildId) updateState(userId, null);
+          }
+          parseVoicePayload(payload, null);
+        } else if (
+          eventName === "voiceStateUpdate" ||
+          eventName === "voiceStateUpdateBatch" ||
+          eventName === "passiveUpdateV2" ||
+          eventName === "guildCreate" ||
+          eventName === "callCreate"
+        ) {
+          parseVoicePayload(payload, null);
+        } else if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
+          const guildId = asId(payload.id ?? payload.guild_id);
           if (guildId) {
-            for (const [userId, state] of states) {
-              if (state.guildId === guildId) setState(userId, null);
+            for (const [userId, state] of [...voiceStates]) {
+              if (state.guildId === guildId) updateState(userId, null);
             }
             guildNames.delete(guildId);
-            for (const key of channelNames.keys()) {
+            for (const key of [...channelNames.keys()]) {
               if (key.startsWith(guildId + ":")) channelNames.delete(key);
             }
           }
-          return;
-        }
-
-        if (eventName === "callDelete" && payload && payload.unavailable !== true) {
-          const channelId = id(payload.channel_id ?? payload.channelId);
+        } else if (eventName === "callDelete" && payload && payload.unavailable !== true) {
+          const channelId = asId(payload.channel_id ?? payload.channelId);
           if (channelId) {
-            for (const [userId, state] of states) {
-              if (state.channelId === channelId) setState(userId, null);
+            for (const [userId, state] of [...voiceStates]) {
+              if (state.channelId === channelId) updateState(userId, null);
             }
           }
-          return;
         }
 
-        // Log only the first delivery for each relevant signal; never spam per event.
         if (!receivedEvents.has(eventName)) {
           receivedEvents.add(eventName);
-          const keys = payload && typeof payload === "object" ? Object.keys(payload).slice(0, 16) : [];
-          log("info", "Gateway event received:", eventName, keys.length ? "payload keys: " + keys.join(", ") : "(non-object payload)");
-        }
-
-        // Includes voice_states AND updated_voice_states on passiveUpdateV2.
-        // Do not special-case-and-return: snapshots and deltas can coexist.
-        const beforeCount = states.size;
-        parseVoicePayload(payload);
-        if (!trackedStateLogged && states.size > 0) {
-          trackedStateLogged = true;
-          log("info", "Voice state data received; currently tracking", states.size, "connected user(s).");
-        } else if (!trackedStateLogged && states.size === 0 && beforeCount > 0) {
-          log("info", "Voice state update processed; no connected users remain.");
+          log("info", "Gateway signal received:", eventName);
         }
       } catch (error) {
-        logErrorOnce("gateway-handler-" + eventName,
-          "Could not process", eventName, "gateway data:", String(error));
+        logErrorOnce("gateway-" + eventName, "Failed to process", eventName, ":", String(error));
       }
     });
-    subscribedEvents++;
+    subscriptions.push(eventName);
   } catch (error) {
-    log("error", "Could not subscribe to gateway event", eventName + ":", String(error));
+    logErrorOnce("subscribe-" + eventName, "Could not subscribe to", eventName + ":", String(error));
   }
 }
 
-if (subscribedEvents > 0) {
-  log("info", "Connected to", subscribedEvents, "incoming gateway event(s).");
+if (!subscriptions.includes("voiceStateUpdate")) {
+  log("error", "The voiceStateUpdate gateway signal is unavailable. Check the Gateway permission and update Sunbird.");
+} else {
+  log("info", "Voice-state tracking connected.");
+}
+if (!subscriptions.includes("readySupplemental")) {
+  log("warn", "readySupplemental is unavailable; initial voice states may appear only after members change voice channels.");
+}
+if (exposedNames.length) {
+  const available = knownEvents.filter((name) => exposedNames.includes(name));
+  log("info", "Available voice-related gateway signals:", available.length ? available.join(", ") : "none");
 }
 
 function registerSurface(name, register) {
   try {
-    const handle = register();
-    if (typeof handle !== "function") {
-      log("warn", name + " registration returned no removable handle.");
+    const remover = register();
+    if (typeof remover !== "function") {
+      log("warn", name + " registration returned no remover.");
       return null;
     }
-    log("info", name + " enabled.");
-    return handle;
+    log("info", name + " registered.");
+    return remover;
   } catch (error) {
     log("error", name + " registration failed:", String(error));
     return null;
@@ -471,37 +504,48 @@ if (typeof phoenix.ui.addMemberDecoration === "function") {
   removeMember = registerSurface("Member-list indicator", () =>
     phoenix.ui.addMemberDecoration({ priority: 0, render: renderMember }));
 } else {
-  log("error", "Member-list indicator is not supported by this Phoenix build.");
+  log("error", "This Sunbird build does not expose member decorations.");
 }
 
 if (typeof phoenix.ui.addMessageHeaderDecoration === "function") {
   removeHeader = registerSurface("Message-header indicator", () =>
     phoenix.ui.addMessageHeaderDecoration({ priority: 0, render: renderHeader }));
 } else {
-  log("warn", "Message-header indicators are not supported by this Phoenix build.");
+  log("warn", "This Sunbird build does not expose message-header decorations.");
 }
 
-if (typeof phoenix.ui.addProfileSection === "function") {
-  removeProfile = registerSurface("Profile voice status", () =>
+if (typeof phoenix.ui.addProfileTab === "function") {
+  removeProfileTab = registerSurface("Profile Voice status tab", () =>
+    phoenix.ui.addProfileTab({
+      title: "Voice status",
+      priority: 0,
+      render: profileBlocks,
+    }));
+} else if (typeof phoenix.ui.addProfileSection === "function") {
+  log("warn", "Profile tabs are unavailable; falling back to a main-profile section.");
+  removeProfileTab = registerSurface("Profile Voice status section", () =>
     phoenix.ui.addProfileSection({
       title: "Voice status",
       priority: 0,
-      render: renderProfile,
+      render: (ctx) => {
+        const blocks = profileBlocks(ctx);
+        return blocks.map((block) => (block.title ? block.title + ": " : "") + block.text).join("\n");
+      },
     }));
 } else {
-  log("warn", "Profile sections are not supported by this Phoenix build.");
+  log("error", "This Sunbird build does not expose profile UI.");
 }
 
 phoenix.onUnload(() => {
   active = false;
-  states.clear();
+  voiceStates.clear();
   guildNames.clear();
   channelNames.clear();
   userNames.clear();
-  try { removeMember?.(); } catch (error) { log("warn", "Could not remove member-list indicator:", String(error)); }
-  try { removeHeader?.(); } catch (error) { log("warn", "Could not remove message-header indicator:", String(error)); }
-  try { removeProfile?.(); } catch (error) { log("warn", "Could not remove profile section:", String(error)); }
+  try { if (removeMember) removeMember(); } catch (error) { log("warn", "Member indicator cleanup failed:", String(error)); }
+  try { if (removeHeader) removeHeader(); } catch (error) { log("warn", "Message-header cleanup failed:", String(error)); }
+  try { if (removeProfileTab) removeProfileTab(); } catch (error) { log("warn", "Profile UI cleanup failed:", String(error)); }
   log("info", "Plugin unloaded.");
 });
 
-log("info", "Plugin loaded successfully (Desktop).");
+log("info", "UserVoiceShow 1.13.0 loaded (Desktop).");
