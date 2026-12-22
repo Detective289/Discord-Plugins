@@ -1,8 +1,8 @@
 [
   {
     "name": "UserVoiceShow",
-    "version": "1.13.0",
-    "description": "Live server voice indicators and a refreshable shared voice status profile tab for Sunbird Desktop.",
+    "version": "1.14.0",
+    "description": "Live voice indicators and a user context-menu sheet showing shared voice-channel details on Sunbird Desktop.",
     "platform": "desktop",
     "format": "js",
     "url": "https://raw.githubusercontent.com/Detective289/Discord-Plugins/main/UserVoiceShow/UserVoiceShow.js"
