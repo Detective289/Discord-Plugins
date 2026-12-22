@@ -2,14 +2,15 @@
 
 JavaScript plugin for Sunbird / Discord Phoenix.
 
-## Current compatibility status
+## Desktop compatibility and permissions
 
-The plugin registers its member-list, message-header, and profile decorations, and inspects the gateway handles exposed by the installed Phoenix build.
+The plugin targets Sunbird Desktop (`// @platform desktop`). It subscribes to the Phoenix JavaScript gateway signals using their camelCase names, including `voiceStateUpdate`, `voiceStateUpdateBatch`, `passiveUpdateV2`, and `readySupplemental`.
 
-**Important:** The tested Phoenix build exposed only `onSend`. It did not expose incoming voice-state events such as `VOICE_STATE_UPDATE` or `VOICE_STATE_UPDATE_BATCH`. Therefore live voice membership, mute, and deafen indicators cannot receive data on that build and remain inactive. This is a host API limitation, not a problem that can be solved by guessing event names.
+**Grant the plugin's `gateway` permission in Sunbird.** Phoenix only places incoming gateway handles on `phoenix.gateway` when that permission is granted. `gateway.onSend` may still be present without incoming gateway access; it observes outgoing frames only and cannot track other members.
 
-The plugin logs the gateway properties it can inspect and reports whether voice-related handles are available. It does not use undocumented Discord internals, scrape UI state, or fake voice status.
+Version 1.7.0 probes the camelCase signal names, seeds state from supplemental/guild payloads, and processes live voice-state changes and removals. The actual indicators appear only when the running Desktop build exposes the relevant signals and the permission is granted.
 
+If logs say no incoming gateway signals are available, check the plugin's permission/grant settings first. After granting `gateway`, reload the plugin and look for `Voice-related gateway listeners attached` and `Gateway event received` log entries.
 ## Install
 
 Install the single maintained plugin file:
