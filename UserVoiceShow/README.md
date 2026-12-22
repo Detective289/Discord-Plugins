@@ -4,7 +4,7 @@ JavaScript plugin for Sunbird / Discord Phoenix Desktop.
 
 ## Current version
 
-**1.15.0** adds an **Open voice channel** action to the native voice-information sheet. It uses Discord's `discord://-/channels/<guild>/<channel>` deep link to navigate to that channel; it does not force a voice connection.
+**1.16.0** adds an **Open voice channel** action to the native voice-information sheet. It uses Discord's `discord://-/channels/<guild>/<channel>` deep link to navigate to that channel; it does not force a voice connection.
 
 ## Desktop compatibility and permissions
 
@@ -17,13 +17,13 @@ After installing/updating, open the plugin's details and make sure **Gateway eve
 - Gateway signal received: ... (once per signal type)
 - Profile voice tab render confirmed. (after opening a tracked user's profile)
 
-If voiceStateUpdate is unavailable, the plugin cannot see other members' voice states on that Sunbird build. The outgoing gateway.onSend hook is not a substitute.
+If voiceStateUpdate is unavailable, the plugin cannot see other members' voice states on that Sunbird build. The outgoing gateway.onSend hook is not a substitute. The user context-menu action is now registered as always visible; if it still does not appear, the Sunbird Desktop build has not successfully hooked its native user context menu. The JavaScript plugin cannot create that missing native menu hook by itself. Check the startup log for "User voice information menu registration failed" and share the exact error.
 
 ## Features
 
 - **Member list:** a speaker icon beside a member who is currently in a server voice channel.
 - **Message headers:** a voice indicator beside the message author where the Desktop build supports it.
-- **User context menu:** right-click a member who is in a tracked server voice channel and choose **Show voice information** to open a native sheet with the server name, voice-channel name, and everyone currently tracked in that channel, including mute/deafen state. The sheet also offers **Open voice channel** to navigate to that channel.
+- **User context menu:** right-click a member and choose **Show voice information** (the action remains visible even if the local voice-state cache is empty) to open a native sheet with the server name, voice-channel name, and everyone currently tracked in that channel, including mute/deafen state. The sheet also offers **Open voice channel** to navigate to that channel.
 - **Profile Voice status tab:** also shows the voice-channel name, server name, other tracked members in the same channel, and mute/deafen state.
 - **Live refresh:** voice-state changes, member moves, disconnects, guild removal, and settings changes refresh the affected user's decoration and profile tab.
 - **Initial state recovery:** reads the login supplemental snapshot as well as live voice-state updates and passive voice-state deltas.
@@ -48,7 +48,7 @@ If the plugin was previously installed directly from a raw file URL, reinstall i
 
 ## Troubleshooting
 
-1. Update to version **1.15.0** and reload the plugin (restart Sunbird Desktop if required).
+1. Update to version **1.16.0** and reload the plugin (restart Sunbird Desktop if required).
 2. Confirm the plugin has the **Gateway** permission.
 3. Check that the log says Voice-state tracking connected.
 4. Have another member join or move between server voice channels after the plugin has loaded.
