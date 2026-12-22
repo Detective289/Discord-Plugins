@@ -1,8 +1,8 @@
 [
   {
     "name": "UserVoiceShow",
-    "version": "1.11.0",
-    "description": "Live voice, mute, and deafen indicators for Sunbird Desktop member lists, message headers, and profiles.",
+    "version": "1.12.0",
+    "description": "Mutual-server voice indicators and shared voice details for Sunbird Desktop.",
     "platform": "desktop",
     "format": "js",
     "url": "https://raw.githubusercontent.com/Detective289/Discord-Plugins/main/UserVoiceShow/UserVoiceShow.js"
