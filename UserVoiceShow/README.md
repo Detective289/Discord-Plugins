@@ -4,7 +4,7 @@ JavaScript plugin for Sunbird / Discord Phoenix Desktop.
 
 ## Current version
 
-**1.14.0** adds a user context-menu action that opens a native voice-information sheet with the server, channel, and tracked members in that channel.
+**1.15.0** adds an **Open voice channel** action to the native voice-information sheet. It uses Discord's `discord://-/channels/<guild>/<channel>` deep link to navigate to that channel; it does not force a voice connection.
 
 ## Desktop compatibility and permissions
 
@@ -23,7 +23,7 @@ If voiceStateUpdate is unavailable, the plugin cannot see other members' voice s
 
 - **Member list:** a speaker icon beside a member who is currently in a server voice channel.
 - **Message headers:** a voice indicator beside the message author where the Desktop build supports it.
-- **User context menu:** right-click a member who is in a tracked server voice channel and choose **Show voice information** to open a native sheet with the server name, voice-channel name, and everyone currently tracked in that channel, including mute/deafen state.
+- **User context menu:** right-click a member who is in a tracked server voice channel and choose **Show voice information** to open a native sheet with the server name, voice-channel name, and everyone currently tracked in that channel, including mute/deafen state. The sheet also offers **Open voice channel** to navigate to that channel.
 - **Profile Voice status tab:** also shows the voice-channel name, server name, other tracked members in the same channel, and mute/deafen state.
 - **Live refresh:** voice-state changes, member moves, disconnects, guild removal, and settings changes refresh the affected user's decoration and profile tab.
 - **Initial state recovery:** reads the login supplemental snapshot as well as live voice-state updates and passive voice-state deltas.
@@ -32,7 +32,7 @@ Only server voice channels are displayed. Group calls and other non-server calls
 
 ## Indicator interaction limitation
 
-Phoenix's documented member-decoration API can draw an icon after a member's name, but it does **not** provide a click callback or a custom popup anchored to that icon. The supported alternative is to right-click the member and choose **Show voice information**. No quick-join action is included.
+Phoenix's member-decoration API only renders text/icons; it has no per-icon hover or click callback. The current Desktop `ui.onEvent` implementation handles message-row clicks, not member-row clicks. `discord.voice` only supports mute, deafen and leave, while the native voice-join hook is a Rust/Wasm plugin interface that filters an existing join request rather than exposing a JavaScript join command. Therefore this JavaScript build cannot safely reproduce Vencord's hover tooltip, indicator click, or double-click-to-join. The supported alternative is the user context menu and its **Open voice channel** navigation action. Opening the channel is not the same as joining it.
 
 ## Install
 
@@ -48,7 +48,7 @@ If the plugin was previously installed directly from a raw file URL, reinstall i
 
 ## Troubleshooting
 
-1. Update to version **1.14.0** and reload the plugin (restart Sunbird Desktop if required).
+1. Update to version **1.15.0** and reload the plugin (restart Sunbird Desktop if required).
 2. Confirm the plugin has the **Gateway** permission.
 3. Check that the log says Voice-state tracking connected.
 4. Have another member join or move between server voice channels after the plugin has loaded.
