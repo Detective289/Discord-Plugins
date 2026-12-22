@@ -1,6 +1,6 @@
 // @name UserVoiceShow
 // @description Shows live voice, mute, and deafen indicators in Desktop member lists, message headers, and profiles.
-// @version 1.10.0
+// @version 1.11.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -48,6 +48,9 @@ let removeHeader;
 let removeProfile;
 let active = true;
 const loggedErrors = new Set();
+const receivedEvents = new Set();
+const renderedSurfaces = new Set();
+let trackedStateLogged = false;
 
 function log(level, ...args) {
   try {
@@ -234,16 +237,31 @@ function safeRender(surface, callback, ctx) {
 }
 
 function renderMember(ctx) {
-  return settings.memberList ? safeRender("member-list", rendered, ctx && ctx.userId) : null;
+  const result = settings.memberList ? safeRender("member-list", rendered, ctx && ctx.userId) : null;
+  if (result && !renderedSurfaces.has("member-list")) {
+    renderedSurfaces.add("member-list");
+    log("info", "Member-list render confirmed for a tracked voice user.");
+  }
+  return result;
 }
 
 function renderHeader(ctx) {
-  return settings.messageHeaders ? safeRender("message-header", rendered, ctx && ctx.userId) : null;
+  const result = settings.messageHeaders ? safeRender("message-header", rendered, ctx && ctx.userId) : null;
+  if (result && !renderedSurfaces.has("message-header")) {
+    renderedSurfaces.add("message-header");
+    log("info", "Message-header render confirmed for a tracked voice user.");
+  }
+  return result;
 }
 
 function renderProfile(ctx) {
   // ProfileContext.userId is optional when Discord has no user attached to the profile.
-  return settings.profiles ? safeRender("profile", rendered, ctx && ctx.userId) : null;
+  const result = settings.profiles ? safeRender("profile", rendered, ctx && ctx.userId) : null;
+  if (result && !renderedSurfaces.has("profile")) {
+    renderedSurfaces.add("profile");
+    log("info", "Profile render confirmed for a tracked voice user.");
+  }
+  return result;
 }
 
 const gateway = phoenix.gateway;
@@ -311,9 +329,23 @@ for (const eventName of availableEvents) {
           return;
         }
 
+        // Log only the first delivery for each relevant signal; never spam per event.
+        if (!receivedEvents.has(eventName)) {
+          receivedEvents.add(eventName);
+          const keys = payload && typeof payload === "object" ? Object.keys(payload).slice(0, 16) : [];
+          log("info", "Gateway event received:", eventName, keys.length ? "payload keys: " + keys.join(", ") : "(non-object payload)");
+        }
+
         // Includes voice_states AND updated_voice_states on passiveUpdateV2.
         // Do not special-case-and-return: snapshots and deltas can coexist.
+        const beforeCount = states.size;
         parseVoicePayload(payload);
+        if (!trackedStateLogged && states.size > 0) {
+          trackedStateLogged = true;
+          log("info", "Voice state data received; currently tracking", states.size, "connected user(s).");
+        } else if (!trackedStateLogged && states.size === 0 && beforeCount > 0) {
+          log("info", "Voice state update processed; no connected users remain.");
+        }
       } catch (error) {
         logErrorOnce("gateway-handler-" + eventName,
           "Could not process", eventName, "gateway data:", String(error));
