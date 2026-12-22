@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: EUPL-1.2
  */
 // @name UserVoiceShow
-// @description Shows voice indicators when supported by Phoenix; includes gateway diagnostics.
-// @version 1.6.1
+// @description Shows live voice, mute, and deafen indicators on supported Phoenix Desktop builds.
+// @version 1.7.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -91,7 +91,7 @@ function setState(userId, next) {
   }
 }
 
-function parseVoiceState(payload) {
+function parseVoiceState(payload, inheritedGuildId = null) {
   if (!payload || typeof payload !== "object") return;
 
   const userId = id(payload.user_id ?? payload.userId);
@@ -105,36 +105,39 @@ function parseVoiceState(payload) {
 
   setState(userId, {
     channelId,
-    guildId: id(payload.guild_id ?? payload.guildId),
+    guildId: id(payload.guild_id ?? payload.guildId) ?? inheritedGuildId,
     muted: !!(payload.self_mute ?? payload.selfMute) || !!payload.mute,
     deafened: !!(payload.self_deaf ?? payload.selfDeaf) || !!payload.deaf,
   });
 }
 
-function parseVoicePayload(payload) {
+function parseVoicePayload(payload, inheritedGuildId = null) {
   if (!active || payload == null) return;
 
   if (Array.isArray(payload)) {
-    for (const item of payload) parseVoicePayload(item);
+    for (const item of payload) parseVoicePayload(item, inheritedGuildId);
     return;
   }
   if (typeof payload !== "object") return;
 
+  // READY_SUPPLEMENTAL contains guild objects with an id and voice_states.
+  const guildId = id(payload.guild_id ?? payload.guildId) ??
+    (payload.voice_states != null ? id(payload.id) : null) ??
+    inheritedGuildId;
+
   if (payload.user_id != null || payload.userId != null) {
-    parseVoiceState(payload);
+    parseVoiceState(payload, guildId);
   }
 
   for (const key of ["voice_states", "voiceStates", "updated_voice_states", "voice_state_updates"]) {
-    if (payload[key] != null) parseVoicePayload(payload[key]);
+    if (payload[key] != null) parseVoicePayload(payload[key], guildId);
   }
+  if (payload.guilds != null) parseVoicePayload(payload.guilds, null);
 
   if (Array.isArray(payload.removed_voice_states)) {
     for (const removed of payload.removed_voice_states) {
-      const userId = id(
-        typeof removed === "object" && removed !== null
-          ? (removed.user_id ?? removed.userId ?? removed.id)
-          : removed
-      );
+      const userId = id(typeof removed === "object" && removed !== null
+        ? (removed.user_id ?? removed.userId ?? removed.id) : removed);
       if (userId) setState(userId, null);
     }
   }
@@ -175,6 +178,16 @@ function renderProfile(ctx) {
 // individual handles. We enumerate what exists and probe known voice dispatches.
 const gateway = phoenix.gateway;
 const knownVoiceEvents = [
+  // Phoenix JS gateway signals use camelCase, not native Discord dispatch names.
+  "voiceStateUpdate",
+  "voiceStateUpdateBatch",
+  "passiveUpdateV2",
+  "readySupplemental",
+  "guildCreate",
+  "guildDelete",
+  "callCreate",
+  "callDelete",
+  // Compatibility probes for builds exposing native dispatch names.
   "VOICE_STATE_UPDATE",
   "VOICE_STATE_UPDATE_BATCH",
   "PASSIVE_UPDATE_V2",
@@ -206,7 +219,7 @@ log("info", "Gateway inspection — exposed properties:", exposedGatewayNames.le
   : "(none enumerable)");
 log("info", "Gateway inspection — voice-related properties:",
   voiceLikeNames.length ? voiceLikeNames.join(", ") : "(none found)");
-log("info", "Gateway inspection — known voice handles:",
+log("info", "Gateway inspection — available JS voice signals:",
   availableEvents.length ? availableEvents.join(", ") : "(none available)");
 
 let subscribedEvents = 0;
@@ -223,7 +236,7 @@ for (const eventName of availableEvents) {
       log("info", "Gateway event received:", eventName,
         "payload type:", Array.isArray(payload) ? "array" : typeof payload,
         "top-level keys:", payloadKeys.join(", ") || "(none)");
-      if (eventName === "PASSIVE_UPDATE_V2" && payload && typeof payload === "object") {
+      if ((eventName === "passiveUpdateV2" || eventName === "PASSIVE_UPDATE_V2") && payload && typeof payload === "object") {
         const guildId = id(payload.guild_id);
         const updates = payload.updated_voice_states;
         if (Array.isArray(updates)) {
@@ -246,6 +259,20 @@ for (const eventName of availableEvents) {
         }
         return;
       }
+      if (eventName === "guildDelete" && payload && payload.unavailable !== true) {
+        const guildId = id(payload.id ?? payload.guild_id);
+        if (guildId) {
+          for (const [userId, state] of states) if (state.guildId === guildId) setState(userId, null);
+        }
+        return;
+      }
+      if (eventName === "callDelete" && payload && payload.unavailable !== true) {
+        const channelId = id(payload.channel_id ?? payload.channelId);
+        if (channelId) {
+          for (const [userId, state] of states) if (state.channelId === channelId) setState(userId, null);
+        }
+        return;
+      }
       parseVoicePayload(payload);
     });
     subscribedEvents++;
@@ -256,7 +283,7 @@ for (const eventName of availableEvents) {
 }
 
 if (subscribedEvents === 0) {
-  log("warn", "Voice indicators are inactive: this Phoenix build exposes no incoming voice-state gateway handles. "
+  log("warn", "Voice indicators are inactive: this Phoenix build exposes no incoming voice-state JS signals. "
     + "The diagnostic above lists the handles this build does expose.");
 } else {
   log("info", "Voice-related gateway listeners attached:", subscribedEvents);
@@ -299,4 +326,4 @@ phoenix.onUnload(() => {
   try { removeProfile?.(); } catch (_) {}
 });
 
-log("info", "Plugin initialized; gateway registry inspection completed.");
+log("info", "Plugin initialized; Desktop gateway signal inspection completed.");
