@@ -1,6 +1,6 @@
 // @name UserVoiceShow
-// @description Shows live voice indicators and opens shared voice-channel details from a user context menu.
-// @version 1.14.0
+// @description Shows live voice indicators, voice details, and opens the tracked voice channel.
+// @version 1.15.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -374,11 +374,38 @@ function openVoiceInfo(ctx) {
       logErrorOnce("voice-sheet-unavailable", "This Sunbird build does not expose the voice information sheet API.");
       return;
     }
-    // Invoke the native sheet directly from the menu's user-press callback.
+
+    // Opening the channel uses Discord's supported desktop deep link. It navigates
+    // to the voice channel; it does not force a voice connection or bypass Discord's UI.
+    const state = voiceStates.get(userId);
+    const options = state
+      ? ["Open voice channel", "Close"]
+      : ["Close"];
+
     phoenix.ui.showSheet({
       title: "Voice channel information",
       text: voiceInfoText(userId),
-      options: ["Close"],
+      options,
+    }).then((choice) => {
+      if (choice !== 0 || !state) return;
+
+      const latest = voiceStates.get(userId);
+      if (!latest) {
+        phoenix.ui.toast("This member has left the voice channel.");
+        return;
+      }
+      if (typeof phoenix.ui.openUrl !== "function") {
+        logErrorOnce("voice-open-url-unavailable", "This Sunbird build does not expose desktop deep-link navigation.");
+        return;
+      }
+
+      try {
+        phoenix.ui.openUrl("discord://-/channels/" + latest.guildId + "/" + latest.channelId);
+      } catch (error) {
+        logErrorOnce("voice-open-channel", "Could not open the voice channel:", String(error));
+      }
+    }).catch((error) => {
+      logErrorOnce("voice-sheet-result", "Voice information sheet failed:", String(error));
     });
   } catch (error) {
     logErrorOnce("voice-sheet-open", "Could not open voice information:", String(error));
