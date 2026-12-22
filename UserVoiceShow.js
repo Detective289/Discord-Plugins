@@ -6,7 +6,7 @@
  */
 // @name UserVoiceShow
 // @description Shows live voice, mute and deafen indicators beside users.
-// @version 1.5.0
+// @version 1.6.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -170,58 +170,96 @@ function renderProfile(ctx) {
   return settings.profiles ? rendered(ctx.userId) : null;
 }
 
-// Gateway handles use the exact Discord dispatch names. The public API's
-// typed camelCase list does not include voice events, but its string index
-// exposes registered events such as "VOICE_STATE_UPDATE".
-const gatewayEvents = [
+// Inspect the actual gateway registry exposed by this Sunbird build.
+// The public Phoenix API allows dynamic event-name lookup, but a build may omit
+// individual handles. We enumerate what exists and probe known voice dispatches.
+const gateway = phoenix.gateway;
+const knownVoiceEvents = [
   "VOICE_STATE_UPDATE",
   "VOICE_STATE_UPDATE_BATCH",
   "PASSIVE_UPDATE_V2",
   "READY_SUPPLEMENTAL",
-  "GUILD_CREATE",
 ];
+let exposedGatewayNames = [];
+try {
+  exposedGatewayNames = Object.getOwnPropertyNames(gateway);
+} catch (error) {
+  log("warn", "Could not enumerate gateway properties:", String(error));
+}
+if (!exposedGatewayNames.length) {
+  try { exposedGatewayNames = Object.keys(gateway); } catch (_) {}
+}
+
+const voiceLikeNames = exposedGatewayNames.filter((name) =>
+  /voice|passive/i.test(name)
+);
+const candidateEvents = Array.from(new Set([
+  ...voiceLikeNames,
+  ...knownVoiceEvents,
+]));
+const availableEvents = candidateEvents.filter((name) => {
+  try { return gateway[name] != null; } catch (_) { return false; }
+});
+
+log("info", "Gateway inspection — exposed properties:", exposedGatewayNames.length
+  ? exposedGatewayNames.slice(0, 100).join(", ")
+  : "(none enumerable)");
+log("info", "Gateway inspection — voice-related properties:",
+  voiceLikeNames.length ? voiceLikeNames.join(", ") : "(none found)");
+log("info", "Gateway inspection — known voice handles:",
+  availableEvents.length ? availableEvents.join(", ") : "(none available)");
 
 let subscribedEvents = 0;
-for (const eventName of gatewayEvents) {
-  const signal = phoenix.gateway[eventName];
+for (const eventName of availableEvents) {
+  const signal = gateway[eventName];
   if (!signal) continue;
 
-  phoenix.on(signal, (payload) => {
-    if (eventName === "PASSIVE_UPDATE_V2" && payload && typeof payload === "object") {
-      const guildId = id(payload.guild_id);
-      const updates = payload.updated_voice_states;
-      if (Array.isArray(updates)) {
-        for (const state of updates) {
-          if (state && typeof state === "object") {
-            parseVoiceState({ ...state, guild_id: state.guild_id ?? guildId });
+  try {
+    phoenix.on(signal, (payload) => {
+      if (!active) return;
+      const payloadKeys = payload && typeof payload === "object"
+        ? Object.keys(payload).slice(0, 40)
+        : [];
+      log("info", "Gateway event received:", eventName,
+        "payload type:", Array.isArray(payload) ? "array" : typeof payload,
+        "top-level keys:", payloadKeys.join(", ") || "(none)");
+      if (eventName === "PASSIVE_UPDATE_V2" && payload && typeof payload === "object") {
+        const guildId = id(payload.guild_id);
+        const updates = payload.updated_voice_states;
+        if (Array.isArray(updates)) {
+          for (const state of updates) {
+            if (state && typeof state === "object") {
+              parseVoiceState({ ...state, guild_id: state.guild_id ?? guildId });
+            }
           }
         }
-      }
-      const removed = payload.removed_voice_states;
-      if (Array.isArray(removed)) {
-        for (const entry of removed) {
-          const userId = id(
-            entry && typeof entry === "object"
-              ? (entry.user_id ?? entry.userId ?? entry.id)
-              : entry
-          );
-          if (userId) setState(userId, null);
+        const removed = payload.removed_voice_states;
+        if (Array.isArray(removed)) {
+          for (const entry of removed) {
+            const userId = id(
+              entry && typeof entry === "object"
+                ? (entry.user_id ?? entry.userId ?? entry.id)
+                : entry
+            );
+            if (userId) setState(userId, null);
+          }
         }
+        return;
       }
-      return;
-    }
-
-    parseVoicePayload(payload);
-  });
-
-  subscribedEvents++;
-  log("info", "Subscribed to gateway event:", eventName);
+      parseVoicePayload(payload);
+    });
+    subscribedEvents++;
+    log("info", "Attached listener to gateway handle:", eventName);
+  } catch (error) {
+    log("warn", "Could not attach listener to", eventName, String(error));
+  }
 }
 
 if (subscribedEvents === 0) {
-  log("error", "No supported voice-state gateway events are available in this Phoenix build.");
+  log("error", "No voice-state gateway handles are exposed by this Phoenix build. "
+    + "The diagnostic above lists the handles this build does expose.");
 } else {
-  log("info", "Voice-state gateway subscriptions active:", subscribedEvents);
+  log("info", "Voice-related gateway listeners attached:", subscribedEvents);
 }
 
 try {
@@ -261,4 +299,4 @@ phoenix.onUnload(() => {
   try { removeProfile?.(); } catch (_) {}
 });
 
-log("info", "Plugin initialized using the documented Phoenix API.");
+log("info", "Plugin initialized; gateway registry inspection completed.");
