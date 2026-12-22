@@ -2,27 +2,25 @@
 
 JavaScript plugin for Sunbird / Discord Phoenix.
 
-## Gateway diagnostics
+## Current compatibility status
 
-Version 1.6.0 inspects the actual `phoenix.gateway` properties exposed by the installed Sunbird build. At startup it logs:
+The plugin registers its member-list, message-header, and profile decorations, and inspects the gateway handles exposed by the installed Phoenix build.
 
-- the gateway property names visible to this build;
-- properties whose names contain `voice` or `passive`;
-- whether known voice dispatch handles are available;
-- whether listeners could be attached;
-- the top-level payload keys when a candidate event arrives (payload values are not logged).
+**Important:** The tested Phoenix build exposed only `onSend`. It did not expose incoming voice-state events such as `VOICE_STATE_UPDATE` or `VOICE_STATE_UPDATE_BATCH`. Therefore live voice membership, mute, and deafen indicators cannot receive data on that build and remain inactive. This is a host API limitation, not a problem that can be solved by guessing event names.
 
-This is intended to identify whether the installed Phoenix build exposes incoming voice-state events to JavaScript. It does not invent a raw gateway API or bypass Phoenix's plugin permissions.
+The plugin logs the gateway properties it can inspect and reports whether voice-related handles are available. It does not use undocumented Discord internals, scrape UI state, or fake voice status.
 
 ## Install
 
-Install this file in Sunbird's Plugins page:
+Install the single maintained plugin file:
 
 - [UserVoiceShow.js](https://raw.githubusercontent.com/Detective289/Discord-Plugins/main/UserVoiceShow/UserVoiceShow.js)
 
-After enabling or reloading it, open Sunbird's plugin logs / DevTools console and look for messages beginning with `[UserVoiceShow]`.
+After enabling or reloading it, inspect the plugin logs for messages beginning with `[UserVoiceShow]`.
 
-If the output says no voice-state gateway handles are exposed, the current Sunbird build does not provide the required incoming event handle to this JavaScript plugin. Send the complete `Gateway inspection` lines to the developer so the compatibility can be assessed.
+## What is needed for full functionality
+
+Sunbird must expose incoming voice-state dispatches to JavaScript plugins through its supported Phoenix API. Once those handles are available, this plugin can subscribe to them and populate the indicators.
 
 ## License
 
