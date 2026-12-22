@@ -1,6 +1,6 @@
 // @name UserVoiceShow
-// @description Shows live mutual-server voice indicators and shared voice details in Desktop profiles.
-// @version 1.13.0
+// @description Shows live voice indicators and opens shared voice-channel details from a user context menu.
+// @version 1.14.0
 // @author Hyper_DetecTive
 // @platform desktop
 // @permissions gateway
@@ -52,6 +52,7 @@ const confirmedRenders = new Set();
 let removeMember = null;
 let removeHeader = null;
 let removeProfileTab = null;
+let removeVoiceMenu = null;
 let active = true;
 
 function log(level, ...args) {
@@ -330,6 +331,60 @@ function renderHeader(ctx) {
   return result;
 }
 
+function voiceInfoText(userId) {
+  const target = asId(userId);
+  const state = target ? voiceStates.get(target) : null;
+  if (!state) return "This member is no longer in a tracked server voice channel.";
+
+  const channelName =
+    channelNames.get(state.guildId + ":" + state.channelId) ||
+    "Voice channel (" + state.channelId.slice(-4) + ")";
+  const serverName =
+    guildNames.get(state.guildId) ||
+    "Server (" + state.guildId.slice(-4) + ")";
+
+  const members = [];
+  for (const [memberId, memberState] of voiceStates) {
+    if (memberState.guildId !== state.guildId || memberState.channelId !== state.channelId) continue;
+    const name =
+      memberState.displayName ||
+      userNames.get(memberId) ||
+      ("User " + memberId.slice(-4));
+    const flags = [];
+    if (settings.muteState && memberState.muted) flags.push("Muted");
+    if (settings.muteState && memberState.deafened) flags.push("Deafened");
+    members.push(name + (flags.length ? " — " + flags.join(", ") : ""));
+  }
+
+  members.sort((a, b) => a.localeCompare(b));
+  return [
+    "Server: " + serverName,
+    "Voice channel: " + channelName,
+    "",
+    "People in this voice channel (" + members.length + "):",
+    members.length ? members.map((name) => "• " + name).join("\\n") : "No tracked members found.",
+  ].join("\\n");
+}
+
+function openVoiceInfo(ctx) {
+  const userId = asId(ctx && (ctx.userId ?? ctx.id));
+  if (!userId) return;
+  try {
+    if (typeof phoenix.ui.showSheet !== "function") {
+      logErrorOnce("voice-sheet-unavailable", "This Sunbird build does not expose the voice information sheet API.");
+      return;
+    }
+    // Invoke the native sheet directly from the menu's user-press callback.
+    phoenix.ui.showSheet({
+      title: "Voice channel information",
+      text: voiceInfoText(userId),
+      options: ["Close"],
+    });
+  } catch (error) {
+    logErrorOnce("voice-sheet-open", "Could not open voice information:", String(error));
+  }
+}
+
 function profileBlocks(ctx) {
   if (!settings.profiles || !ctx || !ctx.userId) return [];
   const target = asId(ctx.userId);
@@ -500,6 +555,22 @@ function registerSurface(name, register) {
   }
 }
 
+if (typeof phoenix.ui.addMenuAction === "function" && typeof phoenix.ui.showSheet === "function") {
+  removeVoiceMenu = registerSurface("User voice information menu", () =>
+    phoenix.ui.addMenuAction({
+      target: "user",
+      label: "Show voice information",
+      priority: 0,
+      visible: (ctx) => {
+        const userId = asId(ctx && (ctx.userId ?? ctx.id));
+        return !!(userId && voiceStates.has(userId));
+      },
+      onPress: openVoiceInfo,
+    }));
+} else {
+  log("warn", "User voice information menu is unavailable on this Sunbird build.");
+}
+
 if (typeof phoenix.ui.addMemberDecoration === "function") {
   removeMember = registerSurface("Member-list indicator", () =>
     phoenix.ui.addMemberDecoration({ priority: 0, render: renderMember }));
@@ -545,7 +616,8 @@ phoenix.onUnload(() => {
   try { if (removeMember) removeMember(); } catch (error) { log("warn", "Member indicator cleanup failed:", String(error)); }
   try { if (removeHeader) removeHeader(); } catch (error) { log("warn", "Message-header cleanup failed:", String(error)); }
   try { if (removeProfileTab) removeProfileTab(); } catch (error) { log("warn", "Profile UI cleanup failed:", String(error)); }
+  try { if (removeVoiceMenu) removeVoiceMenu(); } catch (error) { log("warn", "Voice information menu cleanup failed:", String(error)); }
   log("info", "Plugin unloaded.");
 });
 
-log("info", "UserVoiceShow 1.13.0 loaded (Desktop).");
+log("info", "UserVoiceShow 1.14.0 loaded (Desktop).");
